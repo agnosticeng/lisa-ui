@@ -125,15 +125,19 @@ func picture(_ disc: NSColor, on ground: NSColor, side: Int = 256, as type: NSBi
 
 @Test func newerEnginesAreRecognized() throws {
     let pinned = EngineRelease.text
-    func answer(_ tag: String, digest: String) -> Data {
-        Data(#"{"tag_name":"\#(tag)","assets":[{"name":"lisa-text-\#(tag)-macos-arm64.tar.gz","browser_download_url":"https://e.org/a","size":5,"digest":"\#(digest)"}]}"#.utf8)
+    // Each package has its own releases, listed together: only the engine's own count, and the highest version wins.
+    func answer(_ version: String, digest: String) -> Data {
+        let releases = ["lisa-image-v0.0.12", "lisa-text-v0.0.9", "lisa-text-\(version)", "lisa-cli-v0.0.11", "v0.0.13"].map { tag in
+            #"{"tag_name":"\#(tag)","assets":[{"name":"\#(tag)-macos-arm64.tar.gz","browser_download_url":"https://e.org/\#(tag)","size":5,"digest":"\#(digest)"}]}"#
+        }
+        return Data("[\(releases.joined(separator: ","))]".utf8)
     }
     let digest = String(repeating: "ab", count: 32), newer = try pinned.latest(in: answer("v0.0.10", digest: "sha256:" + digest))
-    #expect(newer.sha256 == digest && newer.size == 5 && newer.isNewer(than: pinned) && !pinned.isNewer(than: newer) && !pinned.isNewer(than: pinned))
+    #expect(newer.version == "v0.0.10" && newer.url.lastPathComponent == "lisa-text-v0.0.10" && newer.sha256 == digest && newer.size == 5 && newer.isNewer(than: pinned) && !pinned.isNewer(than: newer) && !pinned.isNewer(than: pinned))
     #expect(throws: LisaError.self) { try pinned.latest(in: answer("v0.0.10", digest: "")) }
-    #expect(throws: LisaError.self) { try pinned.latest(in: answer("../x", digest: "sha256:" + digest)) }
-    // Each engine looks for its own archive.
-    #expect(throws: LisaError.self) { try EngineRelease.image.latest(in: answer("v0.0.10", digest: "sha256:" + digest)) }
+    #expect(try pinned.latest(in: answer("../x", digest: "sha256:" + digest)).version == "v0.0.9")
+    #expect(try EngineRelease.image.latest(in: answer("v0.0.10", digest: "sha256:" + digest)).version == "v0.0.12")
+    #expect(throws: LisaError.self) { try pinned.latest(in: Data("[]".utf8)) }
     #expect(!newer.isNewer(than: .image))
     // The one installed before this version of the app does not count as this one.
     let engines = EngineFiles(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), local: [:])

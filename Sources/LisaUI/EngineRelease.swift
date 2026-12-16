@@ -10,14 +10,14 @@ struct EngineRelease: Codable, Equatable, Sendable {
     let size: Int64
 
     static let text = EngineRelease(
-        name: "lisa-text", version: "v0.0.6",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/v0.0.6/lisa-text-v0.0.6-macos-arm64.tar.gz")!,
-        sha256: "dafc9812e94b7db0c3a7cf4e4276aad927e95de70c57155e200a6722c22dbfa4", size: 136_375)
+        name: "lisa-text", version: "v0.0.7",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.7/lisa-text-v0.0.7-macos-arm64.tar.gz")!,
+        sha256: "c38432500090147eb26d7fa302dc20280786dea908ed1fd638ed99baa4b1f27b", size: 136_375)
 
     static let image = EngineRelease(
-        name: "lisa-image", version: "v0.0.6",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/v0.0.6/lisa-image-v0.0.6-macos-arm64.tar.gz")!,
-        sha256: "b52d679acca0235afb9d139ef6c71fe48dac94bd8d4178dadcad4bfa0c3d173e", size: 51_492)
+        name: "lisa-image", version: "v0.0.7",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.7/lisa-image-v0.0.7-macos-arm64.tar.gz")!,
+        sha256: "8975055211ff0d0c9fb16e2846ab098931e9115fa8ae5d4999b2fda0b7b05c2c", size: 51_497)
 
     var library: String { "lib\(name).dylib" }
     var header: String { name == "lisa-image" ? "lisa-image.h" : "lisa.h" }
@@ -27,23 +27,28 @@ struct EngineRelease: Codable, Equatable, Sendable {
 
     func isNewer(than other: EngineRelease) -> Bool { name == other.name && version.compare(other.version, options: .numeric) == .orderedDescending }
 
-    /// The latest release of the same engine, from the GitHub repository this one came from.
+    /// The latest release of the same engine, from the GitHub repository this one came from. That repository releases each
+    /// engine on its own, on the tags <name>-v<version>.
     func latest() async throws -> EngineRelease {
         let repository = url.pathComponents.dropFirst().prefix(2).joined(separator: "/")
-        return try latest(in: await fetch(URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!))
+        return try latest(in: await fetch(URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=100")!))
     }
     func latest(in answer: Data) throws -> EngineRelease {
         struct Release: Decodable {
             struct Asset: Decodable { let name, browser_download_url: String, size: Int64, digest: String? }
             let tag_name: String, assets: [Asset]
         }
-        let release = try JSONDecoder().decode(Release.self, from: answer)
-        // The version names a folder.
-        guard release.tag_name.wholeMatch(of: #/v[0-9.]+/#) != nil,
-              let asset = release.assets.first(where: { $0.name == "\(name)-\(release.tag_name)-macos-arm64.tar.gz" }),
+        let ours = try JSONDecoder().decode([Release].self, from: answer).compactMap { release -> (version: String, assets: [Release.Asset])? in
+            guard release.tag_name.hasPrefix(name + "-") else { return nil }
+            let version = String(release.tag_name.dropFirst(name.count + 1))
+            // The version names a folder.
+            return version.wholeMatch(of: #/v[0-9.]+/#) == nil ? nil : (version, release.assets)
+        }
+        guard let release = ours.max(by: { $0.version.compare($1.version, options: .numeric) == .orderedAscending }),
+              let asset = release.assets.first(where: { $0.name == "\(name)-\(release.version)-macos-arm64.tar.gz" }),
               let digest = asset.digest?.wholeMatch(of: #/sha256:([0-9a-f]{64})/#)?.1, let url = URL(string: asset.browser_download_url)
         else { throw LisaError("The latest release of \(name) has no engine this app can check.") }
-        return EngineRelease(name: name, version: release.tag_name, url: url, sha256: String(digest), size: asset.size)
+        return EngineRelease(name: name, version: release.version, url: url, sha256: String(digest), size: asset.size)
     }
 }
 

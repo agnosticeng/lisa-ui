@@ -41,8 +41,8 @@ name them `<image1>`, `<image2>`, in order. The result keeps the first image's p
 ## The engines
 
 Each model in `Models.swift` names its recommended engine. An engine (`EngineRelease.swift`) has a name, a version, an
-address and a checksum. There are two, both from [lisa-c's releases](https://github.com/agnosticeng/lisa-c/releases):
-lisa-text v0.0.6 for chat and lisa-image v0.0.6 for drawing. The app downloads lisa-text when it loads the model and lisa-image
+address and a checksum. There are two, released separately, both from [lisa-c's releases](https://github.com/agnosticeng/lisa-c/releases):
+lisa-text v0.0.7 for chat and lisa-image v0.0.7 for drawing. The app downloads lisa-text when it loads the model and lisa-image
 with the first image, checks them, and keeps them in `~/Library/Application Support/LisaUI/engine`.
 
 They must have the interfaces of `lisa.h` and `lisa-image.h` in `Sources/CLisa`. When a release changes one, copy it there.
@@ -54,7 +54,7 @@ LISA_ENGINE=path/to/liblisa-text.dylib build/Lisa.app/Contents/MacOS/Lisa
 
 `LISA_IMAGE_ENGINE` does the same for lisa-image.
 
-The Models window also looks for a newer release on GitHub and offers it as an update. The app installs one if its
+The Models window also looks for a newer release of each engine on GitHub and offers it as an update. The app installs one if its
 checksum is the one GitHub gives and its header only adds to the one the app was built for; otherwise the update needs a new
 version of the app. It runs from the next launch, or at once if no model is loaded. If it fails to load, the next launch goes
 back to the engine the app names.
