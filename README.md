@@ -1,0 +1,83 @@
+# lisa-ui
+
+A small native macOS chat app for [lisa](https://github.com/agnosticeng/lisa-c), in SwiftUI. It has the interface of the
+original Lisa app and runs the lisa engine in its own process. The app does not contain the engine: it downloads the one
+recommended for the model. No other dependency.
+
+Needs an Apple Silicon Mac with macOS 26, Xcode 26 and 32 GB of memory.
+
+```sh
+make run         # build build/Lisa.app and open it
+make test        # tests without a model
+make test-model  # also a conversation and drawings with the real models
+```
+
+The model is Qwen 4 35B-A3B (`unsloth/Qwen4-35B-A3B-GGUF`, UD-Q4_K_M, 35 GB), taken from the Hugging Face cache
+(`~/.cache/huggingface/hub`) or downloaded there from the Models window. An engine's first launch compiles the
+GPU kernels, which takes about a minute; macOS caches them for the next ones.
+
+To show it images, use the + button, drop them on the conversation or paste them. The engine reads them with
+`mmproj-BF16.gguf` (0.9 GB), which comes with the model. With a model downloaded before, the app offers that file the first
+time a message has an image, or in the Models window; text works without it.
+
+Conversations are JSON files in `~/Library/Application Support/LisaUI/chats`, each with a folder of the same name for its
+images.
+
+## Drawing images
+
+Choose Qwen Image 2.1 Turbo in the Models window, and each message is a prompt for an image, at one of four sizes; choose the
+chat model there to go back. Changing is immediate, and a chat may have both. Drawing uses
+[Qwen-Image-2.1-Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) (32.5 GB), downloaded from the Models window or
+taken from the Hugging Face cache. **Its weights are under the Qwen Research License: non-commercial use only.** The app
+offers it on a Mac with 96 GB of memory or more: the largest image takes 30 GB, 17 GB more as it starts, and the chat model
+stays loaded beside it. That limit is an estimate; only a Mac with 128 GB was tried.
+
+A click opens the image, and below it are buttons to save it, draw another or edit it. The chat model sees neither the
+prompts nor the images drawn.
+
+With Qwen Image chosen, attached images are the ones to edit: say what to change. Up to four go together, and the prompt can
+name them `<image1>`, `<image2>`, in order. The result keeps the first image's proportions unless another size is chosen.
+
+## The engines
+
+Each model in `Models.swift` names its recommended engine. An engine (`EngineRelease.swift`) has a name, a version, an
+address and a checksum. There are two, both from [lisa-c's releases](https://github.com/agnosticeng/lisa-c/releases):
+lisa-text v0.0.6 for chat and lisa-image v0.0.6 for drawing. The app downloads lisa-text when it loads the model and lisa-image
+with the first image, checks them, and keeps them in `~/Library/Application Support/LisaUI/engine`.
+
+They must have the interfaces of `lisa.h` and `lisa-image.h` in `Sources/CLisa`. When a release changes one, copy it there.
+To try a local build of lisa-text with the same interface:
+
+```sh
+LISA_ENGINE=path/to/liblisa-text.dylib build/Lisa.app/Contents/MacOS/Lisa
+```
+
+`LISA_IMAGE_ENGINE` does the same for lisa-image.
+
+The Models window also looks for a newer release on GitHub and offers it as an update. The app installs one if its
+checksum is the one GitHub gives and its header only adds to the one the app was built for; otherwise the update needs a new
+version of the app. It runs from the next launch, or at once if no model is loaded. If it fails to load, the next launch goes
+back to the engine the app names.
+
+## Sources
+
+| File | What it does |
+| --- | --- |
+| `CLisa/lisa.h`, `CLisa/lisa-image.h`, `CLisa/engine.h` | The engines' interfaces; their functions, found in the downloaded libraries |
+| `EngineRelease.swift` | The engine releases: download, checksum, files |
+| `Engine.swift` | The engine calls: load, the prompt's tokens, the decode loop, stop |
+| `Painter.swift` | The calls of the engine that draws: load, draw, progress, stop |
+| `AppStore.swift` | The app's state: chats, the model, the reply being produced |
+| `Models.swift` | The model list, the Hugging Face cache and the download |
+| `Chats.swift` | Conversations and their images on disk |
+| `ContentView.swift` | The window and the sidebar |
+| `ConversationView.swift` | The messages and the field to write them |
+| `Sheets.swift`, `Components.swift` | Models, Settings and Activity; the controls they share |
+| `MarkdownMessage.swift`, `Highlight.swift` | Replies as Markdown; colors in code |
+| `Speech.swift` | Dictation and spoken replies |
+
+## Limits
+
+These follow from the engine: text and still images (no video, no PDF), one chat model per process (another one needs a relaunch),
+macOS only. An image takes one token of the context per 32 x 32 pixels, at most 4,096: the engine makes larger ones smaller.
+The original app's web browsing and API server are not here; `lisa serve` is the API server.

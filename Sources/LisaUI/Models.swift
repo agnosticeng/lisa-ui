@@ -1,0 +1,161 @@
+import CryptoKit
+import Foundation
+
+/// A model lisa runs, from a Hugging Face repository: GGUF files in one folder for a model to chat with, a list of files
+/// for one that draws.
+struct ModelChoice: Identifiable {
+    let repo, quantization, name: String
+    let features: [String]
+    let detail: String
+    /// Its GGUF files and the vision file, in bytes.
+    let size: Int64
+    /// The file the engine reads images with, at the root of the repository; nil for a model that reads text only.
+    let vision: (path: String, size: Int64)?
+    /// The least memory of a Mac that runs it, in GiB.
+    let memory: UInt64
+    /// The recommended engine: the one this model was tested with. The app runs the model on it.
+    let engine: EngineRelease
+    /// The files a model that draws is made of; empty for one to chat with.
+    var files: [String] = []
+    var draws: Bool { !files.isEmpty }
+    /// The engine's name for it.
+    var id: String { draws ? repo : "\(repo):\(quantization)" }
+    var fits: Bool { ProcessInfo.processInfo.physicalMemory >= memory << 30 }
+
+    static let all = [
+        ModelChoice(repo: "unsloth/Qwen4-35B-A3B-GGUF", quantization: "UD-Q4_K_M", name: "Qwen 4 35B-A3B",
+                    features: ["MoE", "MTP"], detail: "Fast chat, reasoning, code and images.", size: 36_087_409_184,
+                    vision: ("mmproj-BF16.gguf", 902_822_144), memory: 32, engine: .text),
+        // The memory: 30 GB for the largest image, 17 more as it starts, and the chat model beside it.
+        ModelChoice(repo: "Qwen/Qwen-Image-2.1-Turbo", quantization: "BF16", name: "Qwen Image 2.1 Turbo",
+                    features: [], detail: "Draws images. Non-commercial use only.", size: 32_451_556_298,
+                    vision: nil, memory: 96, engine: .image,
+                    files: ["text_encoder/model.safetensors", "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+                            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors", "vae/diffusion_pytorch_model.safetensors",
+                            "processor/tokenizer.json"]),
+    ]
+}
+
+/// The Hugging Face cache, where the engine looks models up: files live in blobs/, and a snapshot of the repository
+/// links to them.
+struct ModelCache {
+    var hub = URL.homeDirectory.appending(path: ".cache/huggingface/hub")
+    var endpoint = URL(string: "https://huggingface.co")!
+    /// Bytes per request. What a stopped download keeps is whole pieces.
+    var piece: Int64 = 32 << 20
+
+    private var files: FileManager { .default }
+    private func root(_ model: ModelChoice) -> URL { hub.appending(path: "models--" + model.repo.replacing("/", with: "--")) }
+
+    private func revision(_ model: ModelChoice) -> String? {
+        try? String(contentsOf: root(model).appending(path: "refs/main"), encoding: .utf8).trimmed
+    }
+    /// The GGUF files at `path` in the model's snapshot. A link to nothing is no file.
+    private func ggufs(_ model: ModelChoice, _ path: String) -> [String] {
+        guard let revision = revision(model) else { return [] }
+        let folder = root(model).appending(path: "snapshots/\(revision)/\(path)")
+        return ((try? files.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .filter { $0.hasSuffix(".gguf") && files.fileExists(atPath: folder.appending(path: $0).path) }
+    }
+
+    /// Whether the vision file is there. The engine takes any mmproj at the root of the snapshot, whatever its precision.
+    func hasVision(_ model: ModelChoice) -> Bool { ggufs(model, "").contains { $0.hasPrefix("mmproj") } }
+    /// Whether every shard is there ("...-00001-of-00002.gguf" names how many there are).
+    func has(_ model: ModelChoice) -> Bool {
+        if model.draws {
+            guard let revision = revision(model) else { return false }
+            return model.files.allSatisfy { files.fileExists(atPath: root(model).appending(path: "snapshots/\(revision)/\($0)").path) }
+        }
+        let shards = ggufs(model, model.quantization)
+        guard let first = shards.first else { return false }
+        return shards.count == first.firstMatch(of: #/-of-(\d+)\.gguf$/#).flatMap { Int($0.1) } ?? 1
+    }
+
+    /// Download the model's files that are missing, continuing partial ones. `progress` gets the fraction done.
+    /// A model that lacks only its vision file gets that one, in the snapshot it has: the engine looks for it there.
+    func download(_ model: ModelChoice, progress: @MainActor (Double) -> Void) async throws {
+        struct Revision: Decodable { let sha: String }
+        struct Entry: Decodable {
+            struct LFS: Decodable { let oid: String }
+            let path: String, size: Int64, lfs: LFS?
+        }
+        let api = endpoint.appending(path: "api/models/\(model.repo)"), json = JSONDecoder()
+        let installed = has(model) ? revision(model) : nil
+        let revision = if let installed { installed } else { try await json.decode(Revision.self, from: fetch(api.appending(path: "revision/main"))).sha }
+        func list(_ folder: String, all: Bool = false) async throws -> [Entry] {
+            let url = api.appending(path: "tree/\(revision)\(folder)")
+            return try await json.decode([Entry].self, from: fetch(all ? url.appending(queryItems: [.init(name: "recursive", value: "true")]) : url))
+        }
+        var entries: [Entry] = if model.draws {
+            try await list("", all: true).filter { model.files.contains($0.path) }
+        } else if installed != nil { [] } else {
+            try await list("/\(model.quantization)").filter { $0.path.hasSuffix(".gguf") }
+        }
+        if model.draws, entries.count != model.files.count { throw LisaError("\(model.repo) lacks files this app expects.") }
+        if let vision = model.vision {
+            guard let entry = try await list("").first(where: { $0.path == vision.path }) else { throw LisaError("\(model.repo) has no \(vision.path).") }
+            entries.append(entry)
+        }
+        let shards = entries.map { (path: $0.path, size: $0.size, sha: $0.lfs?.oid ?? "") }
+        // These become file names: accept only what a revision, a checksum and a path in the folder look like.
+        func isHex(_ text: String) -> Bool { text.wholeMatch(of: #/[0-9a-f]+/#) != nil }
+        guard !shards.isEmpty, isHex(revision), shards.allSatisfy({ isHex($0.sha) && !$0.path.split(separator: "/").contains("..") })
+        else { throw LisaError("\(model.repo) has no usable \(model.quantization) files.") }
+
+        let root = root(model), blobs = root.appending(path: "blobs")
+        try files.createDirectory(at: blobs, withIntermediateDirectories: true)
+        func size(_ name: String) -> Int64 { (try? files.attributesOfItem(atPath: blobs.appending(path: name).path)[.size] as? Int64) ?? 0 }
+        let total = shards.reduce(0) { $0 + $1.size }
+        var done = shards.reduce(0) { $0 + (size($1.sha) == $1.size ? $1.size : 0) }
+        let missing = shards.filter { size($0.sha) != $0.size }
+        let needed = missing.reduce(0) { $0 + max(0, $1.size - size($1.sha + ".incomplete")) }
+        let free = try blobs.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        if let free, free < needed { throw LisaError("The download needs \(needed.formatted(.byteCount(style: .file))) of free disk space.") }
+
+        for shard in missing {
+            let blob = blobs.appending(path: shard.sha), partial = blob.appendingPathExtension("incomplete")
+            if !files.fileExists(atPath: partial.path) { try Data().write(to: partial) }
+            let handle = try FileHandle(forWritingTo: partial)
+            defer { try? handle.close() }
+            var end = Int64(try handle.seekToEnd())
+            while end < shard.size {
+                await progress(Double(done + end) / Double(total))
+                let range = end..<min(end + piece, shard.size)
+                try handle.write(contentsOf: await fetch(endpoint.appending(path: "\(model.repo)/resolve/\(revision)/\(shard.path)"), range: range))
+                end = range.upperBound
+            }
+            guard try await checksum(partial) == shard.sha else {
+                try? files.removeItem(at: partial)
+                throw LisaError("\(shard.path) arrived damaged. Try the download again.")
+            }
+            try? files.removeItem(at: blob)
+            try files.moveItem(at: partial, to: blob)
+            done += shard.size
+        }
+        for shard in shards {
+            let link = root.appending(path: "snapshots/\(revision)/\(shard.path)")
+            try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? files.removeItem(at: link)
+            let up = String(repeating: "../", count: shard.path.split(separator: "/").count + 1)
+            try files.createSymbolicLink(atPath: link.path, withDestinationPath: "\(up)blobs/\(shard.sha)")
+        }
+        try files.createDirectory(at: root.appending(path: "refs"), withIntermediateDirectories: true)
+        try Data(revision.utf8).write(to: root.appending(path: "refs/main"), options: .atomic)
+    }
+
+    /// Mapped, not read: a shard is larger than the memory.
+    @concurrent private func checksum(_ file: URL) async throws -> String { sha256(try Data(contentsOf: file, options: .alwaysMapped)) }
+}
+
+func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+/// What is at `url`, or only the bytes in `range`.
+func fetch(_ url: URL, range: Range<Int64>? = nil) async throws -> Data {
+    var request = URLRequest(url: url)
+    if let range { request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range") }
+    let (data, response) = try await URLSession.shared.data(for: request)
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    guard status == (range == nil ? 200 : 206), range == nil || range!.count == data.count
+    else { throw LisaError("\(url.host() ?? "The server") answered \(status) for \(url.lastPathComponent).") }
+    return data
+}

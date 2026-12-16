@@ -1,0 +1,46 @@
+// The functions the app calls, found at run time in the engines' libraries. Their types come from lisa.h and lisa-image.h.
+#pragma once
+#include <dlfcn.h>
+#include "lisa.h"
+#include "lisa-image.h"
+
+#define LISA_API(X) X(load) X(error) X(info) X(ctx) X(session) X(free) X(len) X(sample) X(tokenize) X(piece) X(eog) \
+    X(append) X(decode) X(reply) X(image) X(image_free)
+
+#define X(name) __typeof__(lisa_##name) *name;
+typedef struct { LISA_API(X) } lisa_api;
+#undef X
+
+typedef struct {
+    __typeof__(lisa_draw_load) *load;
+    __typeof__(lisa_draw) *draw;
+    __typeof__(lisa_draw_png) *png;
+    __typeof__(lisa_draw_error) *error;
+    __typeof__(lisa_draw_edit) *edit; // these two: NULL in v0.0.5, which draws from text only
+    __typeof__(lisa_draw_fit) *fit;
+} lisa_draw_api;
+
+#define LISA_FIND(field, symbol) if (!(api->field = (__typeof__(api->field))dlsym(library, symbol))) return dlerror();
+
+// Fills api from the library at path, which stays loaded. Returns NULL, or what went wrong.
+static inline const char *lisa_open(const char *path, lisa_api *api) {
+    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!library) return dlerror();
+#define X(name) LISA_FIND(name, "lisa_" #name)
+    LISA_API(X)
+#undef X
+    return NULL;
+}
+
+// The same for the library that draws.
+static inline const char *lisa_draw_open(const char *path, lisa_draw_api *api) {
+    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!library) return dlerror();
+    LISA_FIND(load, "lisa_draw_load")
+    LISA_FIND(draw, "lisa_draw")
+    LISA_FIND(png, "lisa_draw_png")
+    LISA_FIND(error, "lisa_draw_error")
+    api->edit = (__typeof__(api->edit))dlsym(library, "lisa_draw_edit");
+    api->fit = (__typeof__(api->fit))dlsym(library, "lisa_draw_fit");
+    return NULL;
+}
