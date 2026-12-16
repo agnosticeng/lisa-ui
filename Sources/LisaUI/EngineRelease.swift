@@ -1,6 +1,7 @@
 import Foundation
 
-/// A published engine: a .tar.gz with one folder holding a library, its interface and its licenses. Each model names the
+/// A published engine: a .tar.gz with one folder holding a library, its interface and its licenses (since v0.0.8 also the
+/// library as a .a, which the app leaves out: it loads the .dylib). Each model names the
 /// one it runs on. lisa-text runs the models to chat with and has the interface of Sources/CLisa/lisa.h; lisa-image draws
 /// and has that of lisa-image.h.
 struct EngineRelease: Codable, Equatable, Sendable {
@@ -10,14 +11,14 @@ struct EngineRelease: Codable, Equatable, Sendable {
     let size: Int64
 
     static let text = EngineRelease(
-        name: "lisa-text", version: "v0.0.7",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.7/lisa-text-v0.0.7-macos-arm64.tar.gz")!,
-        sha256: "c38432500090147eb26d7fa302dc20280786dea908ed1fd638ed99baa4b1f27b", size: 136_375)
+        name: "lisa-text", version: "v0.0.8",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.8/lisa-text-v0.0.8-macos-arm64.tar.gz")!,
+        sha256: "59cbef18d6e21c540aebb7d329f73b42177365f7daf583655de8cb4ab6c3b8e2", size: 303_436)
 
     static let image = EngineRelease(
-        name: "lisa-image", version: "v0.0.7",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.7/lisa-image-v0.0.7-macos-arm64.tar.gz")!,
-        sha256: "8975055211ff0d0c9fb16e2846ab098931e9115fa8ae5d4999b2fda0b7b05c2c", size: 51_497)
+        name: "lisa-image", version: "v0.0.8",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.8/lisa-image-v0.0.8-macos-arm64.tar.gz")!,
+        sha256: "00da7c1fcc176800ae52399a465206904d06047375cafcfe53d35c0169f66249", size: 115_612)
 
     var library: String { "lib\(name).dylib" }
     var header: String { name == "lisa-image" ? "lisa-image.h" : "lisa.h" }
@@ -104,7 +105,7 @@ struct EngineFiles {
         try files.createDirectory(at: partial, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: partial) }
         try archive.write(to: file)
-        let tar = try Process.run(URL(filePath: "/usr/bin/tar"), arguments: ["-xzf", file.path, "-C", partial.path, "--strip-components", "1"])
+        let tar = try Process.run(URL(filePath: "/usr/bin/tar"), arguments: ["-xzf", file.path, "-C", partial.path, "--strip-components", "1", "--exclude", "*.a"])
         tar.waitUntilExit()
         guard tar.terminationStatus == 0, files.fileExists(atPath: partial.appending(path: release.library).path) else {
             throw LisaError("The engine \(release.label) could not be unpacked.")

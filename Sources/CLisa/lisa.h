@@ -1,14 +1,18 @@
 // lisa.h: the lisa-text engine as a library (build/liblisa-text.a): one model, sessions, prefill and decode.
 // Used by lisa-code, whose docs/lisa-text-interface.md explains each call; lisa-code's stub engine implements it too.
+// On iOS (LisaText.xcframework), the model is a path to a .gguf file. iOS refuses the GPU to an app in the background: make
+// no call there that runs the model, and let the one under way return before the app leaves the foreground (give long
+// prompts to lisa_append in pieces, so that none lasts). A GPU error makes the call return -1 and every later one fail,
+// where elsewhere it ends the process: the app must then be started again.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
     const char *model; // GGUF path or Hugging Face cache id "org/name:QUANT"; NULL: the engine default
-    int ctx;           // tokens per session, reserved at load; 0: 131072 (fewer if the RAM budget allows less)
+    int ctx;           // tokens per session, reserved at load; 0: the model's choice, 131072 for Qwen 4, 32768 for LFM3 (fewer if the RAM budget allows less)
     int sessions;      // live sessions; 0: as many as fit
-    int mtp;           // MTP drafts per verify, 1 to 3 (fewer when many sessions decode together); 0: auto; -1: no MTP
+    int mtp;           // MTP drafts per verify (Qwen 4), 1 to 3 (fewer when many sessions decode together); 0: auto; -1: no MTP
     const char *draft; // a DFlash2 draft (a .safetensors path, its directory or a Hugging Face cache id, such as
                        // incoai/Qwen4-35B-A3B-DFlash2) in place of MTP: up to 4 sessions decoded together gain up to 16
                        // tokens a step each (more sessions verify MTP drafts);
@@ -27,7 +31,7 @@ typedef struct {
 // template text (tokenized with special = 1). lisa-text fills one per model from the model's chat template.
 enum { LISA_SYSTEM, LISA_USER, LISA_ASSISTANT, LISA_TOOL };
 enum { LISA_TOOLS_XML = 1 }; // tool-call syntax: <tool_call>\n<function=NAME>\n<parameter=KEY>\nVALUE\n</parameter>\n...
-                             // </function>\n</tool_call> (Qwen 4). Other syntaxes get a value when a model needs one.
+                             // </function>\n</tool_call> (Qwen 4, LFM3). Other syntaxes get a value when a model needs one.
 typedef struct {
     const char *name;            // model name, for display
     int ctx_max;                 // the model's longest context
@@ -38,7 +42,7 @@ typedef struct {
     const char *think_close;     // ends the reasoning; added right after think_open when the effort is "off"
     const char *const *efforts;  // reasoning efforts, NULL-terminated, the default first; NULL: none
     const char *effort;          // printf format (%s: the effort) at the start of the first system message; NULL: none
-    const char *tools_intro;     // in the first system message, before the tool schemas
+    const char *tools_intro;     // in the first system message, before the tool schemas (its leading line breaks only after other text)
     const char *tools_outro;     // after them
     int tools_spaced;            // schemas written with ", " and ": " separators (Python json.dumps)
     int tool_style;              // LISA_TOOLS_*
@@ -47,7 +51,9 @@ typedef struct {
     lisa_sampler sampler;        // the model's recommended sampling
     const char *image_open;      // before an image's tokens (lisa_image); NULL: the model reads no images
     const char *image_close;     // after them
-} lisa_chat;
+    int tools_bare;              // a schema is the function alone, without {"type": "function", "function": ...} around it
+    const char *tool_between;    // between two calls of one turn; NULL: nothing
+} lisa_chat; // grows at its end only: programs built for an older engine read it
 
 const lisa_chat *lisa_info(void); // after lisa_load
 

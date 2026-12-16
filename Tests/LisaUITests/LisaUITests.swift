@@ -173,6 +173,16 @@ func picture(_ disc: NSColor, on ground: NSColor, side: Int = 256, as type: NSBi
     let engines = EngineFiles(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), local: [:])
     await #expect(throws: LisaError.self) { try await engines.install(.text, archive: Data("not it".utf8)) }
     #expect(!engines.has(.text) && !FileManager.default.fileExists(atPath: engines.directory.path))
+    // An archive as lisa-c releases them: the static library beside the one the app loads stays in it.
+    defer { try? FileManager.default.removeItem(at: engines.directory) }
+    let folder = engines.directory.appending(path: "archive/lisa-text"), file = engines.directory.appending(path: "archive/engine.tar.gz")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for name in ["liblisa-text.dylib", "liblisa-text.a", "lisa.h", "LICENSE"] { try Data(name.utf8).write(to: folder.appending(path: name)) }
+    let tar = try Process.run(URL(filePath: "/usr/bin/tar"), arguments: ["-czf", file.path, "-C", folder.deletingLastPathComponent().path, "lisa-text"])
+    tar.waitUntilExit()
+    let archive = try Data(contentsOf: file), release = EngineRelease(name: "lisa-text", version: "v0.0.9", url: file, sha256: sha256(archive), size: 0)
+    try await engines.install(release, archive: archive)
+    #expect(try Set(FileManager.default.contentsOfDirectory(atPath: engines.library(release).deletingLastPathComponent().path)) == ["liblisa-text.dylib", "lisa.h", "LICENSE"])
 }
 
 /// Against a local stand-in for the Hugging Face API (Tests/hub.py).

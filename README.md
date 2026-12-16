@@ -42,7 +42,7 @@ name them `<image1>`, `<image2>`, in order. The result keeps the first image's p
 
 Each model in `Models.swift` names its recommended engine. An engine (`EngineRelease.swift`) has a name, a version, an
 address and a checksum. There are two, released separately, both from [lisa-c's releases](https://github.com/agnosticeng/lisa-c/releases):
-lisa-text v0.0.7 for chat and lisa-image v0.0.7 for drawing. The app downloads lisa-text when it loads the model and lisa-image
+lisa-text v0.0.8 for chat and lisa-image v0.0.8 for drawing. The app downloads lisa-text when it loads the model and lisa-image
 with the first image, checks them, and keeps them in `~/Library/Application Support/LisaUI/engine`.
 
 They must have the interfaces of `lisa.h` and `lisa-image.h` in `Sources/CLisa`. When a release changes one, copy it there.
