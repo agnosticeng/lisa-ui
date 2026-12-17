@@ -11,14 +11,14 @@ struct EngineRelease: Codable, Equatable, Sendable {
     let size: Int64
 
     static let text = EngineRelease(
-        name: "lisa-text", version: "v0.0.9",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.9/lisa-text-v0.0.9-macos-arm64.tar.gz")!,
-        sha256: "1695f98ed16c13fc135667906c7ca7cec78a852897beabb31a77243a93ce8b38", size: 307_072)
+        name: "lisa-text", version: "v0.0.10",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.10/lisa-text-v0.0.10-macos-arm64.tar.gz")!,
+        sha256: "45f91e902e0c9a9b85614e96dd8ce6301e5666f91bb6bb1db2ad87cca194e36f", size: 307_166)
 
     static let image = EngineRelease(
-        name: "lisa-image", version: "v0.0.8",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.8/lisa-image-v0.0.8-macos-arm64.tar.gz")!,
-        sha256: "00da7c1fcc176800ae52399a465206904d06047375cafcfe53d35c0169f66249", size: 115_612)
+        name: "lisa-image", version: "v0.0.9",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.9/lisa-image-v0.0.9-macos-arm64.tar.gz")!,
+        sha256: "c0571679668cfd28fe7d390f16945cbbb798d8287b8ee2a2d5618a0cad557f71", size: 160_395)
 
     var library: String { "lib\(name).dylib" }
     var header: String { name == "lisa-image" ? "lisa-image.h" : "lisa.h" }
@@ -87,9 +87,9 @@ struct EngineFiles {
         local[release.name] ?? directory.appending(path: "\(release.id)/\(release.library)")
     }
 #if os(iOS)
-    /// iOS loads no library the app downloads: lisa-text is in the app, linked from LisaText.xcframework, and lisa-image
-    /// is not there.
-    func has(_ release: EngineRelease) -> Bool { release == .text }
+    /// iOS loads no library the app downloads: both engines are in the app, linked from LisaText.xcframework and
+    /// LisaImage.xcframework.
+    func has(_ release: EngineRelease) -> Bool { release == .text || release == .image }
     func download(_ release: EngineRelease, fitting old: EngineRelease? = nil) async throws {
         throw LisaError("\(release.name) is not in the iOS app.")
     }

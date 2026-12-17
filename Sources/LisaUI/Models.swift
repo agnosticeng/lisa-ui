@@ -25,6 +25,10 @@ struct ModelChoice: Identifiable {
     var phone = false
     /// The most tokens it reasons before each part of a reply (an answer, a tool call), nil for no limit.
     var reasoningBudget: Int?
+    /// Other repositories whose files a model that draws also needs, each with its one `file`: they download with it.
+    var parts: [ModelChoice] = []
+    /// Whether a model that draws also edits pictures.
+    var edits = true
     var draws: Bool { !files.isEmpty }
     /// The engine's name for it.
     var id: String { draws ? repo : "\(repo):\(quantization)" }
@@ -61,7 +65,20 @@ struct ModelChoice: Identifiable {
                     files: ["text_encoder/model.safetensors", "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
                             "transformer/diffusion_pytorch_model-00002-of-00002.safetensors", "vae/diffusion_pytorch_model.safetensors",
                             "processor/tokenizer.json"]),
+        // 3.3 GB as it draws 512 x 512, 3.8 GB at 1024 x 1024: it needs the increased memory limit on iOS. The memory: what
+        // iOS reports of an 8 GB iPhone. Its weights are unsloth's 4-bit GGUF files; the reference's give the image decoder
+        // and the tokenizer.
+        ModelChoice(repo: "black-forest-labs/FLUX.2-klein-4B", quantization: "Q4_K_M", name: "FLUX.2 klein 4B",
+                    features: [], detail: "Draws images, on a phone too.", size: 5_281_135_948,
+                    vision: nil, memory: 6, engine: .image,
+                    files: ["vae/diffusion_pytorch_model.safetensors", "tokenizer/tokenizer.json"], phone: true,
+                    parts: [part("unsloth/FLUX.2-klein-4B-GGUF", "flux-2-klein-4b-Q4_K_M.gguf", 2_604_311_104),
+                            part("unsloth/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", 2_497_281_312)],
+                    edits: false),
     ]
+    private static func part(_ repo: String, _ file: String, _ size: Int64) -> ModelChoice {
+        ModelChoice(repo: repo, quantization: "", name: repo, features: [], detail: "", size: size, vision: nil, memory: 0, engine: .image, file: file)
+    }
 }
 
 /// The Hugging Face cache, where the engine looks models up: files live in blobs/, and a snapshot of the repository
@@ -93,8 +110,9 @@ struct ModelCache {
 
     /// Whether the vision file is there. The engine takes any mmproj at the root of the snapshot, whatever its precision.
     func hasVision(_ model: ModelChoice) -> Bool { ggufs(model, "").contains { $0.hasPrefix("mmproj") } }
-    /// Whether every shard is there ("...-00001-of-00002.gguf" names how many there are).
+    /// Whether every shard is there ("...-00001-of-00002.gguf" names how many there are), and every part's file.
     func has(_ model: ModelChoice) -> Bool {
+        guard model.parts.allSatisfy(has) else { return false }
         if model.draws || model.file != nil {
             guard let revision = revision(model) else { return false }
             return (model.file.map { [$0] } ?? model.files).allSatisfy { files.fileExists(atPath: root(model).appending(path: "snapshots/\(revision)/\($0)").path) }
@@ -104,9 +122,11 @@ struct ModelCache {
         return shards.count == first.firstMatch(of: #/-of-(\d+)\.gguf$/#).flatMap { Int($0.1) } ?? 1
     }
 
-    /// What the engine is given: the model's id, which it looks up in the cache, or on iOS the path of its first file.
+    /// What the engine is given: the model's id, which it looks up in the cache, or on iOS the path of its first file, or
+    /// for a model in parts a folder of links to all its files.
     func engineName(_ model: ModelChoice) -> String {
 #if os(iOS)
+        if !model.parts.isEmpty { return (try? linked(model))?.path ?? model.id }
         guard let revision = revision(model) else { return model.id }
         let folder = model.file == nil ? model.quantization : "", first = model.file ?? ggufs(model, folder).sorted().first ?? ""
         return root(model).appending(path: "snapshots/\(revision)/\(folder)").appending(path: first).path
@@ -115,9 +135,38 @@ struct ModelCache {
 #endif
     }
 
-    /// Download the model's files that are missing, continuing partial ones. `progress` gets the fraction done.
-    /// A model that lacks only its vision file gets that one, in the snapshot it has: the engine looks for it there.
+    /// A folder of links to the files of a model in parts, as the engine reads a model's directory: the parts' files at its
+    /// root, the model's own at their paths. Made again each time: the app's folder moves when iOS updates the app.
+    func linked(_ model: ModelChoice) throws -> URL {
+        let folder = hub.deletingLastPathComponent().appending(path: "linked/\(model.repo.split(separator: "/").last ?? "")")
+        try? files.removeItem(at: folder)
+        func link(_ name: String, _ part: ModelChoice) throws {
+            guard let revision = revision(part) else { throw LisaError("\(part.repo) is not downloaded.") }
+            let at = folder.appending(path: name)
+            try files.createDirectory(at: at.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.createSymbolicLink(at: at, withDestinationURL: root(part).appending(path: "snapshots/\(revision)/\(name)"))
+        }
+        for part in model.parts { try link(part.file ?? "", part) }
+        for name in model.files { try link(name, model) }
+        return folder
+    }
+
+    /// Download the model's files that are missing, its parts' first, continuing partial ones. `progress` gets the fraction
+    /// done.
     func download(_ model: ModelChoice, progress: @MainActor (Double) -> Void) async throws {
+        guard !model.parts.isEmpty else { return try await downloadOne(model, progress: progress) }
+        var before: Int64 = 0
+        for part in model.parts {
+            let share = Double(part.size) / Double(model.size), start = Double(before) / Double(model.size)
+            try await downloadOne(part) { progress(start + share * $0) }
+            before += part.size
+        }
+        let start = Double(before) / Double(model.size)
+        try await downloadOne(model) { progress(start + (1 - start) * $0) }
+    }
+    /// The same for the model's own files. A model that lacks only its vision file gets that one, in the snapshot it has:
+    /// the engine looks for it there.
+    private func downloadOne(_ model: ModelChoice, progress: @MainActor (Double) -> Void) async throws {
         struct Revision: Decodable { let sha: String }
         struct Entry: Decodable {
             struct LFS: Decodable { let oid: String }

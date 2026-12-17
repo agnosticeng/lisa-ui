@@ -52,6 +52,8 @@ import UniformTypeIdentifiers
     @Published private(set) var drawingProgress = 0.0
     /// Whether the model that draws is the one chosen, and at which of Drawing.sizes it does.
     @AppStorage("lisa.draws") private var draws = false
+    /// The model that draws last chosen, when several are installed.
+    @AppStorage("lisa.imageModel") private var chosenImageModel = ""
     @AppStorage("lisa.imageSize") var imageSize = 0
     /// The same for an edited image; below 0, one of Drawing.sides with the image's own proportions.
     @AppStorage("lisa.editSize") var editSize = -1
@@ -67,7 +69,10 @@ import UniformTypeIdentifiers
     var canAsk: Bool { ready && !busy && loadedModel != nil }
     var canSend: Bool { drawing ? canDraw && !draft.trimmed.isEmpty && (draftImages.isEmpty || canEdit && draftImages.count <= Painter.most) : canAsk && !(draft.trimmed.isEmpty && draftImages.isEmpty) && blind == nil }
     /// The model that draws. Its engine starts with the first image.
-    var imageModel: ModelChoice? { models.first { $0.draws && $0.fits && local.contains($0.id) } }
+    var imageModel: ModelChoice? {
+        let usable = models.filter { $0.draws && $0.fits && local.contains($0.id) }
+        return usable.first { $0.id == chosenImageModel } ?? usable.first
+    }
     var canDraw: Bool { ready && !busy && imageModel != nil }
     /// Whether messages are prompts to draw: the model that draws is the one in use.
     var drawing: Bool { draws && imageModel != nil }
@@ -75,6 +80,7 @@ import UniformTypeIdentifiers
     /// Both stay ready once loaded, so changing between chat and drawing is immediate.
     func use(_ model: ModelChoice) {
         draws = model.draws
+        if model.draws { chosenImageModel = model.id }
         panel = nil
         Task { if model.draws { await checkEditing() } else { await load(model) } }
     }
@@ -291,7 +297,7 @@ import UniformTypeIdentifiers
             log("Downloading the engine \(release.label)")
             do { try await engines.download(release) } catch { return log("The download failed: \(error.localizedDescription)") }
         }
-        canEdit = engines.has(release) && Painter.edits(engines.library(release))
+        canEdit = model.edits && engines.has(release) && Painter.edits(engines.library(release))
     }
     /// Put a drawn image in the message, to say what to change in it.
     func editDrawing(_ name: String) {
@@ -302,13 +308,17 @@ import UniformTypeIdentifiers
     private func startPainter() async throws {
         guard let model = imageModel else { throw LisaError("The model that draws is not installed.") }
         guard runningEngines[model.id] == nil else { return }
+        // The engine holds one model per process.
+        if let other = models.first(where: { $0.draws && runningEngines[$0.id] != nil }) {
+            throw LisaError("Lisa draws with \(other.name) until it quits. Quit and reopen it to draw with \(model.name).")
+        }
         let release = engine(for: model)
         if !engines.has(release) {
             log("Downloading the engine \(release.label)")
             try await engines.download(release)
         }
         log("Loading \(model.id) with \(release.label)")
-        try await trying(release, for: model) { try await painter.load(model.id, library: $0) }
+        try await trying(release, for: model) { try await painter.load(cache.engineName(model), library: $0) }
         await checkEditing()
     }
 

@@ -3,7 +3,7 @@
 A small native chat app for [lisa](https://github.com/agnosticeng/lisa-c), in SwiftUI, for the Mac, the iPhone and the
 iPad. It has the interface of the original Lisa app and runs the lisa engine in its own process. The Mac app does not
 contain the engine: it downloads the one recommended for the model. The iOS app, which may load no library it downloads,
-has lisa-text linked in. No other dependency.
+has lisa-text and lisa-image linked in. No other dependency.
 
 Needs an Apple Silicon Mac with macOS 26 and 32 GB of memory. Download
 [Lisa.dmg](https://github.com/agnosticeng/lisa-ui/releases/latest/download/Lisa.dmg), or build it with Xcode 26:
@@ -26,16 +26,17 @@ time a message has an image, or in the Models window; text works without it.
 ## iPhone and iPad
 
 `App/Lisa.xcodeproj` builds one app for the Mac, the iPhone and the iPad from the same sources: its target `Lisa` has the
-three platforms, and links the package's `LisaUI` library, which links `LisaText.xcframework` from lisa-c's release on
-iOS. Choose a device in Xcode and run, or:
+three platforms, and links the package's `LisaUI` library, which links `LisaText.xcframework` and `LisaImage.xcframework`
+from lisa-c's releases on iOS. On iOS the app has the increased memory limit (`App/Lisa-iOS.entitlements`), which
+FLUX.2 klein needs. Choose a device in Xcode and run, or:
 
 ```sh
 xcodebuild -project App/Lisa.xcodeproj -scheme Lisa -destination "platform=iOS,name=My iPhone" -allowProvisioningUpdates DEVELOPMENT_TEAM=<team>
 ```
 
 On iOS the app offers LFM3 1.7B (`LiquidAI/LFM3-1.7B-GGUF`, Q4_K_M, 1.1 GB), which it downloads into its own
-`Application Support/huggingface/hub` and gives the engine by path. It chats and uses the web as on the Mac; it does not
-draw, and LFM3 reads no images. It needs iOS 26 and an A17 Pro, M3 or later chip (lisa-text needs the GPU family Apple9
+`Application Support/huggingface/hub` and gives the engine by path. It chats and uses the web as on the Mac; LFM3 reads no
+images. It draws with FLUX.2 klein 4B (5.3 GB, below). It needs iOS 26 and an A17 Pro, M3 or later chip (lisa-text needs the GPU family Apple9
 and Metal 4). The Simulator has no Metal 4: the app runs and downloads there, and the model's load fails with a message.
 iOS refuses the GPU to an app in the background, so a reply stops when the app leaves the foreground.
 
@@ -97,9 +98,16 @@ LISA_WEB_TEST=1 swift test --filter LisaWebTests     # also each live service
 
 ## Drawing images
 
-Choose Qwen Image 2.1 Turbo in the Models window, and each message is a prompt for an image, at one of four sizes; choose the
-chat model there to go back. Changing is immediate, and a chat may have both. Drawing uses
-[Qwen-Image-2.1-Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) (32.5 GB), downloaded from the Models window or
+Two models draw. [FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0), on the Mac, the
+iPhone and the iPad: 5.3 GB from three repositories, the 4-bit GGUF files of its transformer
+(`unsloth/FLUX.2-klein-4B-GGUF`) and of its text encoder (`unsloth/Qwen3-4B-GGUF`), and the reference's image decoder and
+tokenizer. It draws 512 x 512 in 2 s on an M5 Max and in about 40 s on an iPhone 15 Pro Max, with 3.3 GB of memory; on iOS
+at most 1024 x 1024 (about three minutes on that phone). It does not edit pictures. The engine reads a model's files from
+one folder: on iOS the app gives it a folder of links to them (`ModelCache.linked`).
+
+Choose a model that draws in the Models window, and each message is a prompt for an image, at one of four sizes; choose the
+chat model there to go back. Changing is immediate, and a chat may have both; the engine holds one model that draws until
+the app quits. Qwen Image uses [Qwen-Image-2.1-Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) (32.5 GB), downloaded from the Models window or
 taken from the Hugging Face cache. **Its weights are under the Qwen Research License: non-commercial use only.** The app
 offers it on a Mac with 96 GB of memory or more: the largest image takes 30 GB, 17 GB more as it starts, and the chat model
 stays loaded beside it. That limit is an estimate; only a Mac with 128 GB was tried.

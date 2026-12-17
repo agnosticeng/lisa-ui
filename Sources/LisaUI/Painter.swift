@@ -3,18 +3,27 @@ import Foundation
 
 /// What to draw a message's prompt with. The same prompt, size and seed give the same image.
 struct Drawing: Codable, Equatable, Sendable {
-    var width = 1024, height = 1024
+    var width = Drawing.sizes[0].width, height = Drawing.sizes[0].height
     var seed = UInt32.random(in: 0...UInt32.max)
     /// The image's name in the conversation's folder, once it is drawn.
     var image: String?
     /// Keep the proportions of the first image being edited, at about this side; the size above follows. nil: as above.
     var side: Int?
 
+#if os(iOS)
+    /// An iPhone or iPad draws 1024 x 1024 pixels at most (LISA_DRAW_AREA_MAX_IOS); 512 x 512 first, which an iPhone 15 Pro
+    /// draws in about 40 s, and 1024 x 1024 in about three minutes.
+    static let sizes: [(name: String, width: Int, height: Int)] = [
+        ("Small square", 512, 512), ("Square", 1024, 1024), ("Landscape", 1216, 832), ("Portrait", 832, 1216),
+    ]
+    static let sides: [(name: String, side: Int)] = [("Same shape", 1024)]
+#else
     static let sizes: [(name: String, width: Int, height: Int)] = [
         ("Square", 1024, 1024), ("Landscape", 1280, 736), ("Portrait", 736, 1280), ("Large square", 2048, 2048),
     ]
     /// For an edited image that keeps its proportions.
     static let sides: [(name: String, side: Int)] = [("Same shape", 1024), ("Same shape, large", 2048)]
+#endif
 }
 
 /// The engine that draws images, lisa-image. It holds one model per process and draws one image at a time.
@@ -42,7 +51,7 @@ actor Painter {
     private var loaded = false
     private var failure: LisaError { LisaError(api.error().map { String(cString: $0) } ?? "The image engine failed.") }
 
-    /// Open a model of the Hugging Face cache with the engine in `library`.
+    /// Open a model with the engine in `library`: its id in the Hugging Face cache, or its folder.
     func load(_ model: String, library: URL) throws {
         if let problem = lisa_draw_open(library.path, &api) { throw LisaError("The image engine does not fit this app: \(String(cString: problem))") }
         guard api.load(model) == 0 else { throw failure }

@@ -128,16 +128,16 @@ func picture(_ disc: NSColor, on ground: NSColor, side: Int = 256, as type: NSBi
     let pinned = EngineRelease.text
     // Each package has its own releases, listed together: only the engine's own count, and the highest version wins.
     func answer(_ version: String, digest: String) -> Data {
-        let releases = ["lisa-image-v0.0.12", "lisa-text-v0.0.9", "lisa-text-\(version)", "lisa-cli-v0.0.11", "v0.0.13"].map { tag in
+        let releases = ["lisa-image-v0.0.12", "lisa-text-v0.0.10", "lisa-text-\(version)", "lisa-cli-v0.0.11", "v0.0.13"].map { tag in
             #"{"tag_name":"\#(tag)","assets":[{"name":"\#(tag)-macos-arm64.tar.gz","browser_download_url":"https://e.org/\#(tag)","size":5,"digest":"\#(digest)"}]}"#
         }
         return Data("[\(releases.joined(separator: ","))]".utf8)
     }
-    let digest = String(repeating: "ab", count: 32), newer = try pinned.latest(in: answer("v0.0.10", digest: "sha256:" + digest))
-    #expect(newer.version == "v0.0.10" && newer.url.lastPathComponent == "lisa-text-v0.0.10" && newer.sha256 == digest && newer.size == 5 && newer.isNewer(than: pinned) && !pinned.isNewer(than: newer) && !pinned.isNewer(than: pinned))
-    #expect(throws: LisaError.self) { try pinned.latest(in: answer("v0.0.10", digest: "")) }
-    #expect(try pinned.latest(in: answer("../x", digest: "sha256:" + digest)).version == "v0.0.9")
-    #expect(try EngineRelease.image.latest(in: answer("v0.0.10", digest: "sha256:" + digest)).version == "v0.0.12")
+    let digest = String(repeating: "ab", count: 32), newer = try pinned.latest(in: answer("v0.0.11", digest: "sha256:" + digest))
+    #expect(newer.version == "v0.0.11" && newer.url.lastPathComponent == "lisa-text-v0.0.11" && newer.sha256 == digest && newer.size == 5 && newer.isNewer(than: pinned) && !pinned.isNewer(than: newer) && !pinned.isNewer(than: pinned))
+    #expect(throws: LisaError.self) { try pinned.latest(in: answer("v0.0.11", digest: "")) }
+    #expect(try pinned.latest(in: answer("../x", digest: "sha256:" + digest)).version == "v0.0.10")
+    #expect(try EngineRelease.image.latest(in: answer("v0.0.11", digest: "sha256:" + digest)).version == "v0.0.12")
     #expect(throws: LisaError.self) { try pinned.latest(in: Data("[]".utf8)) }
     #expect(!newer.isNewer(than: .image))
     // The one installed before this version of the app does not count as this one.
@@ -284,6 +284,30 @@ func conversation() async throws {
     try Data("broken".utf8).write(to: files.images("images").appending(path: "bad.png"))
     await #expect(throws: LisaError.self) { try await ask("g", [], "What is this?", images: ["bad.png"], effort: "off") }
     #expect(try await ask("f", looked, "What color is the first disc?", effort: "off").text.lowercased().contains("red"))
+}
+
+/// FLUX.2 klein from the Hugging Face cache, as the iOS app gives it to the engine: a folder of links to its three
+/// repositories' files. Its weights must be downloaded (the Models window, or hf download).
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LISA_MODEL_TEST"] != nil))
+func kleinDrawsFromItsParts() async throws {
+    let model = try #require(ModelChoice.all.first { !$0.parts.isEmpty }), cache = ModelCache()
+    #expect(model.draws && model.phone && !model.edits && model.size == model.parts.reduce(0) { $0 + $1.size } + 179_543_532)
+    try #require(cache.has(model), "download \(model.name) first")
+    let folder = try cache.linked(model)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let engines = EngineFiles(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+    defer { try? FileManager.default.removeItem(at: engines.directory) }
+    try await engines.download(model.engine)
+    let painter = Painter()
+    try await painter.load(folder.path, library: engines.library(model.engine))
+    var image: Data?, steps: [Double] = []
+    for try await event in painter.draw("A plain solid red circle on a white background", Drawing(width: 512, height: 512, seed: 1)) {
+        switch event { case .image(let data): image = data; case .progress(let done): steps.append(done); case .size: break }
+    }
+    let bitmap = try #require(image.flatMap(NSBitmapImageRep.init(data:)))
+    #expect(bitmap.pixelsWide == 512 && bitmap.pixelsHigh == 512 && steps == steps.sorted())
+    let middle = try #require(bitmap.colorAt(x: 256, y: 256)?.usingColorSpace(.sRGB))
+    #expect(middle.redComponent > 0.6 && middle.greenComponent < 0.4)
 }
 
 /// An image drawn by the real model, and one stopped, with the published engine.
