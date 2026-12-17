@@ -5,7 +5,8 @@ iPad. It has the interface of the original Lisa app and runs the lisa engine in 
 contain the engine: it downloads the one recommended for the model. The iOS app, which may load no library it downloads,
 has lisa-text and lisa-image linked in. No other dependency.
 
-Needs an Apple Silicon Mac with macOS 26 and 32 GB of memory. Download
+Needs an Apple Silicon Mac with macOS 26. The memory decides the models: LFM3 1.7B and FLUX.2 klein 4B from 8 GB,
+Qwen 4 35B-A3B from 32 GB, Qwen Image 2.1 Turbo from 96 GB. The Models window greys out those that do not fit. Download
 [Lisa.dmg](https://github.com/agnosticeng/lisa-ui/releases/latest/download/Lisa.dmg), or build it with Xcode 26:
 
 ```sh
@@ -15,8 +16,9 @@ make test        # tests without a model
 make test-model  # also a conversation, the web and drawings with the real models
 ```
 
-The model is Qwen 4 35B-A3B (`unsloth/Qwen4-35B-A3B-GGUF`, UD-Q4_K_M, 35 GB), taken from the Hugging Face cache
-(`~/.cache/huggingface/hub`) or downloaded there from the Models window. An engine's first launch compiles the
+The chat models are Qwen 4 35B-A3B (`unsloth/Qwen4-35B-A3B-GGUF`, UD-Q4_K_M, 35 GB) and LFM3 1.7B
+(`LiquidAI/LFM3-1.7B-GGUF`, Q4_K_M, 1.1 GB), the one for a Mac with less than 32 GB, taken from the Hugging Face cache (`~/.cache/huggingface/hub`) or
+downloaded there from the Models window. An engine's first launch compiles the
 GPU kernels, which takes about a minute; macOS caches them for the next ones.
 
 To show it images, use the + button, drop them on the conversation or paste them. The engine reads them with

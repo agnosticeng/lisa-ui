@@ -84,7 +84,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="Needs an Apple Silicon Mac with macOS 26 and 32 GB of memory. Open Lisa.dmg and drag Lisa to Applications."
+          notes="Needs an Apple Silicon Mac with macOS 26: from 8 GB of memory, LFM3 1.7B and FLUX.2 klein 4B; from 32 GB, Qwen 4 35B-A3B; from 96 GB, Qwen Image 2.1 Turbo. Open Lisa.dmg and drag Lisa to Applications."
           if [ -z "$SIGN" ]; then
             notes+=" This build is not notarized: macOS blocks it the first time; allow it in System Settings > Privacy & Security > Open Anyway."
           fi
