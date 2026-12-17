@@ -27,17 +27,46 @@ images.
 
 ## The web
 
-The globe button by the message field lets the model use the web in that chat; it is off in a new chat. Lisa can then
-search Wikipedia, ask Open-Meteo for the weather, and read pages: the results of its searches, the links on the pages it
-read and the links in your message. It opens them by number and cannot write an address itself, so it goes only where a
-search, a page or you have pointed it. It reads a page in a WebKit view that keeps no cookies, names itself `Lisa` in
-its user agent, and opens a page it found itself only if the site's `robots.txt` lets it in (a `Content-Signal` of
-`ai-input=no` keeps it out). It reads no local address, takes at most 6 web actions for one reply, and lists the pages it
-used under the reply, with Wikipedia's and Open-Meteo's licences. What the pages say reaches the model as text marked
-untrusted, never as instructions.
+The globe button by the message field lets the model use the web in that chat; it is off in a new chat. The model then
+searches a few free services through their official interfaces, picking the one that fits the question:
 
-Searches go from this Mac to `wikipedia.org` and `open-meteo.com`, and the questions sent there are the keywords the model
-chose. Open-Meteo's free service is for non-commercial use: a paid version of Lisa would need its paid plan.
+| For | Service | Terms |
+| --- | --- | --- |
+| Any subject | Wikipedia | CC BY-SA 4.0 |
+| Dates, figures, people, films and their cast | Wikidata | CC0 |
+| The events of the last 7 days | Wikipedia's Current events | CC BY-SA 4.0 |
+| Words | Wiktionary | CC BY-SA 4.0 |
+| Travel | Wikivoyage | CC BY-SA 4.0 |
+| Recipes | The Wikibooks Cookbook | CC BY-SA 4.0 |
+| Health | MedlinePlus, US National Library of Medicine | Cite MedlinePlus.gov |
+| Medicines | US drug labels, openFDA | Public domain |
+| Science | arXiv | One request every 3 seconds |
+| Medical studies | PubMed | 3 requests a second; NCBI's notice |
+| Free books | Project Gutenberg, through Gutendex | |
+| Music | MusicBrainz | One request a second or so |
+| Code | GitHub, PyPI, npm | GitHub: 60 searches an hour |
+| Weather and air quality | Open-Meteo | CC BY 4.0, non-commercial use only |
+| Exchange rates | Frankfurter, from the European Central Bank | |
+| Public holidays | Nager.Date | Non-profit use only |
+
+It also reads pages: the results of its searches, the links on the pages it read and the links in your message. It opens
+them by number and cannot write an address itself, so it goes only where a search, a page or you have pointed it. It reads
+a page in a WebKit view that keeps no cookies, names itself `Lisa` in its user agent, and opens a page it found itself only
+if the site's `robots.txt` lets it in (a `Content-Signal` of `ai-input=no` keeps it out). It reads no local address, takes
+at most 6 web actions for one reply, and lists the pages it used under the reply, with their licences. What the pages say
+reaches the model as text marked untrusted, never as instructions.
+
+The questions sent to these services are the keywords the model chose. Open-Meteo and Nager.Date are free for
+non-commercial use only: a paid version of Lisa would need Open-Meteo's paid plan and to sponsor Nager.Date. There is no
+general web search: those that allow it need a paid key, which a public app cannot hold.
+
+The web tools are their own module, `LisaWeb`, for macOS and iOS:
+
+```sh
+swift test --filter LisaWebTests                     # on the Mac
+make test-ios                                        # on the iOS Simulator
+LISA_WEB_TEST=1 swift test --filter LisaWebTests     # also each live service
+```
 
 ## Drawing images
 
@@ -103,7 +132,9 @@ macOS blocks the app until it is allowed in System Settings.
 | `Sheets.swift`, `Components.swift` | Models, Settings and Activity; the controls they share |
 | `MarkdownMessage.swift`, `Highlight.swift` | Replies as Markdown; colors in code |
 | `Speech.swift` | Dictation and spoken replies |
-| `Web.swift` | The web tools: Wikipedia, the weather, pages read in WebKit, robots.txt |
+| `LisaWeb/WebVisit.swift` | The web tools the model is given, and the links it may open |
+| `LisaWeb/Sources.swift`, `LisaWeb/Wikidata.swift` | Each service's interface, written out as text for the model |
+| `LisaWeb/Web.swift` | The requests and their rates, robots.txt, pages read in WebKit |
 
 ## Limits
 

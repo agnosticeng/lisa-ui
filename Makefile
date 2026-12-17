@@ -1,5 +1,6 @@
 # make: build/Lisa.app. make run: build and open it. make test: the tests without a model.
 # make test-model: also a conversation and drawings with the real models (they must be in the Hugging Face cache).
+# make test-ios: the web tools' tests on the iOS Simulator (IOS_SIMULATOR names it).
 # make dmg: build/Lisa.dmg, the app beside a link to Applications.
 # VERSION=1.2.3 sets the app's version. SIGN="Developer ID Application: ..." signs for distribution, with the hardened
 # runtime that notarization needs; without it the signature is ad hoc, for this Mac.
@@ -36,6 +37,9 @@ test:
 	swift test
 test-model:
 	LISA_MODEL_TEST=1 swift test --no-parallel
+IOS_SIMULATOR = iPhone 18 Pro
+test-ios:
+	set -o pipefail; xcodebuild test -scheme LisaWeb -destination "platform=iOS Simulator,name=$(IOS_SIMULATOR),OS=latest" -derivedDataPath .build/xcode 2>&1 | grep -E "^(✔|✘|↳)|TEST (SUCCEEDED|FAILED)|error:"
 clean:
 	rm -rf build .build
-.PHONY: app dmg run test test-model clean
+.PHONY: app dmg run test test-model test-ios clean

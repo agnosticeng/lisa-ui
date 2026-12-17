@@ -1,5 +1,6 @@
 import CLisa
 import Foundation
+import LisaWeb
 
 struct LisaError: LocalizedError {
     let errorDescription: String?
@@ -253,7 +254,7 @@ private struct ChatFormat {
             // The names and values point into the text.
             (0..<Int(api.calls_for(text.baseAddress, &calls, 8, schemas))).map { i in
                 var arguments: [String: String] = [:]
-                for name in ["source", "query", "language", "number", "place"] { arguments[name] = lisa_argument(&calls[i], name).map { String(cString: $0) } }
+                for name in ["source", "query", "language", "number", "place", "from", "to", "amount", "country", "year"] { arguments[name] = lisa_argument(&calls[i], name).map { String(cString: $0) } }
                 return (String(cString: calls[i].name), arguments)
             }
         }

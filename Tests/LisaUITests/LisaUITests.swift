@@ -2,6 +2,7 @@ import AppKit
 import CLisa
 import Testing
 @testable import LisaUI
+import LisaWeb
 
 @Test func markdownBlocks() {
     let blocks = MarkdownDocument("""
@@ -371,36 +372,6 @@ func drawsAndStops() async throws {
 
 // MARK: Web
 
-@Test func webAddressesArePublicPagesOnly() {
-    for good in ["https://en.wikipedia.org/wiki/Swift", "http://example.com/a?b=1"] { #expect(Web.address(URL(string: good)!)?.scheme == "https") }
-    for bad in ["file:///etc/hosts", "https://localhost/", "http://127.0.0.1/", "https://192.168.1.1/admin", "https://[::1]/", "https://printer.local/",
-                "https://user:pass@example.com/", "https://example.com:8443/", "javascript:alert(1)", "https://0x7f000001/", "https://intranet/"] {
-        #expect(Web.address(URL(string: bad)!) == nil, "\(bad)")
-    }
-}
-
-@Test func robotsRulesForLisa() {
-    let robots = Robots("""
-    User-agent: *
-    Disallow: /private/
-    Allow: /private/open$
-    Disallow: /*.pdf$
-
-    User-agent: GPTBot
-    Disallow: /
-    """)
-    #expect(robots.allows(URL(string: "https://a.org/news/1")!))
-    #expect(!robots.allows(URL(string: "https://a.org/private/x")!))
-    #expect(robots.allows(URL(string: "https://a.org/private/open")!))
-    #expect(!robots.allows(URL(string: "https://a.org/files/report.pdf")!) && robots.allows(URL(string: "https://a.org/files/report.pdf?x")!))
-    // A group naming Lisa replaces the one for everyone.
-    let named = Robots("User-agent: *\nDisallow: /\n\nUser-agent: Lisa\nDisallow: /admin")
-    #expect(named.allows(URL(string: "https://a.org/page")!) && !named.allows(URL(string: "https://a.org/admin/x")!))
-    #expect(!Robots("User-agent: *\nDisallow: /").allows(URL(string: "https://a.org/")!))
-    #expect(!Robots("User-agent: *\nContent-Signal: search=yes, ai-input=no\nAllow: /").allows(URL(string: "https://a.org/x")!))
-    #expect(Robots("").allows(URL(string: "https://a.org/x")!))
-}
-
 /// A web that answers from fixtures, and remembers what it was asked.
 final class FakeWeb: @unchecked Sendable {
     var asked: [String] = []
@@ -411,41 +382,13 @@ final class FakeWeb: @unchecked Sendable {
             if url.host() == "en.wikipedia.org" {
                 return Data(#"{"query":{"pages":[{"title":"Zorblax","index":1,"fullurl":"https://en.wikipedia.org/wiki/Zorblax","extract":"Zorblax is a fictional mineral."},{"title":"Other","index":2,"fullurl":"https://en.wikipedia.org/wiki/Other","extract":"Something else."}]}}"#.utf8)
             }
-            throw LisaError("offline")
+            throw WebError("offline")
         } read: { url, given in
             self.asked.append("read \(url.absoluteString) \(given)")
-            guard let page = self.pages[url.absoluteString] else { throw LisaError("not found") }
+            guard let page = self.pages[url.absoluteString] else { throw WebError("not found") }
             return page
         }
     }
-}
-
-@Test func webVisitOpensOnlyNumberedLinks() async throws {
-    let fake = FakeWeb()
-    fake.pages["https://en.wikipedia.org/wiki/Zorblax"] = WebPage(title: "Zorblax - Wikipedia", url: URL(string: "https://en.wikipedia.org/wiki/Zorblax")!,
-        text: "Zorblax was first described in 1931 by Ada Quill.", links: [.init(title: "Ada Quill", url: URL(string: "https://quill.example.org/ada")!),
-                                                                           .init(title: "Router", url: URL(string: "http://192.168.0.1/")!)])
-    fake.pages["https://given.example.com/doc"] = WebPage(title: "Given", url: URL(string: "https://given.example.com/doc")!, text: "Given text.")
-    var visit = WebVisit()
-    let intro = visit.start("Summarize https://given.example.com/doc please")
-    #expect(intro.contains("[1] https://given.example.com/doc"))
-    func run(_ tool: String, _ arguments: [String: String]) async throws -> String {
-        try await visit.run(tool, { arguments[$0] }, on: fake.web) { _ in }
-    }
-    let found = try await run("web_search", ["query": "zorblax"])
-    #expect(found.contains("[2] Zorblax") && found.contains("[3] Other") && !found.contains("https://"))
-    let page = try await run("web_open", ["number": "2"])
-    #expect(page.contains("Ada Quill") && page.contains("[4] Ada Quill") && !page.contains("192.168"))
-    #expect(try await run("web_open", ["number": "9"]).hasPrefix("Error:"))
-    #expect(try await run("web_open", ["number": "1"]).contains("Given text."))
-    #expect(fake.asked.contains("read https://given.example.com/doc true") && fake.asked.contains("read https://en.wikipedia.org/wiki/Zorblax false"))
-    #expect(try await run("web_search", ["query": " "]).hasPrefix("Error:"))
-    #expect(try await run("weather", ["place": "Paris"]).hasPrefix("Error:"))
-    // Six actions, then the model must answer.
-    #expect(visit.spent)
-    #expect(try await run("web_open", ["number": "2"]).hasPrefix("No more web actions"))
-    let signed = visit.signed("Zorblax dates from 1931 ([Wikipedia](https://en.wikipedia.org/wiki/Zorblax)).")
-    #expect(signed.contains("Sources:") && signed.contains("CC BY-SA") && signed.contains("given.example.com"))
 }
 
 @Test func replyTextHidesToolCalls() {
@@ -454,25 +397,6 @@ final class FakeWeb: @unchecked Sendable {
     #expect(reply.visible == "Let me check.\n")
     reply.bytes += "_call>\n<function=web_search>".utf8
     #expect(reply.visible == "Let me check.")
-}
-
-/// The real services, when LISA_WEB_TEST is set: they answer as this app expects, and refuse what they should.
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LISA_WEB_TEST"] != nil))
-func liveWeb() async throws {
-    var visit = WebVisit()
-    _ = visit.start("")
-    func run(_ tool: String, _ arguments: [String: String]) async throws -> String {
-        let result = try await visit.run(tool, { arguments[$0] }, on: .live) { _ in }
-        print("== \(tool) \(arguments)\n\(result.prefix(600))")
-        return result
-    }
-    #expect(try await run("web_search", ["query": "Swift programming language", "language": "en"]).contains("[1] Swift"))
-    let page = try await run("web_open", ["number": "1"])
-    #expect(page.contains("Chris Lattner") && page.contains("Links on this page"))
-    #expect(try await run("web_search", ["query": "Union européenne", "language": "fr"]).contains("] Union européenne"))
-    #expect(try await run("weather", ["place": "Vitrolles"]).contains("temperature_2m"))
-    // Stack Overflow's robots.txt lets no program in; a link the user gives is the user's choice.
-    await #expect(throws: LisaError.self) { try await Web.live.read(URL(string: "https://stackoverflow.com/questions/70586562")!, false) }
 }
 
 /// The real model uses the web: it searches, opens a result and answers from the page, which holds facts it cannot know.
@@ -516,3 +440,39 @@ func webConversation() async throws {
     let offline = try await ask("b", [], "Say OK.", web: false)
     #expect(offline.contains("OK") && fake.asked.count == asked)
 }
+
+/// The real model on the live web, when LISA_MODEL_TEST and LISA_WEB_TEST are set: it picks the source that fits each question.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LISA_MODEL_TEST"] != nil && ProcessInfo.processInfo.environment["LISA_WEB_TEST"] != nil))
+func webSources() async throws {
+    let engine = Engine(web: .live), model = ModelChoice.all[0]
+    let engines = EngineFiles()
+    if !engines.has(model.engine) { try await engines.download(model.engine) }
+    _ = try await engine.load(model.id, library: engines.library(model.engine))
+    let questions: [(String, String)] = [
+        ("Look up who directed the 2023 film Oppenheimer, and who plays the title role.", "facts"),
+        ("What happened in South Korea in the news this week?", "news"),
+        ("Quels sont les symptômes de l'asthme ?", "health"),
+        ("What is the usual adult dose of ibuprofen?", "medicines"),
+        ("How much are 250 euros in Japanese yen today?", "currency"),
+        ("Quels sont les jours fériés en France en 2027 ?", "public_holidays"),
+        ("Give me a ratatouille recipe.", "recipes"),
+        ("Find the paper Attention Is All You Need and tell me who wrote it.", "science"),
+        ("Look up the word serendipity in the dictionary.", "dictionary"),
+        ("Que voir à Lisbonne en deux jours ?", "travel"),
+        ("Quel temps fait-il à Marseille ?", "weather"),
+    ]
+    for (i, (question, source)) in questions.enumerated() {
+        var text = "", logs: [String] = []
+        for try await event in engine.reply(to: .init(chat: "sources\(i)", system: "", effort: "off", history: [], message: Turn(user: question), web: true)) {
+            switch event {
+            case .text(let t): text = t
+            case .status: break
+            case .log(let l): if l.hasPrefix("Web:") { logs.append(l) }
+            }
+        }
+        print("> \(question)\n  \(logs.joined(separator: "\n  "))\n\(text)\n")
+        #expect(logs.contains { $0.contains(source) }, "\(question) → \(logs)")
+        #expect(text.contains("Sources:"), "\(question)")
+    }
+}
+
