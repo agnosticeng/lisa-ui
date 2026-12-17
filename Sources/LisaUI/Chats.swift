@@ -31,6 +31,8 @@ struct Conversation: Codable, Identifiable {
     var draft = ""
     /// The images of the message being written; nil in a conversation that never had any.
     var draftImages: [String]?
+    /// Whether the model may use the web; nil in a conversation that never could.
+    var web: Bool?
     var hasContent: Bool { !turns.isEmpty || !draft.trimmed.isEmpty || draftImages?.isEmpty == false }
     var title: String {
         let line = (turns.first?.user ?? draft).trimmed.split(whereSeparator: \.isNewline).first

@@ -11,7 +11,7 @@ Needs an Apple Silicon Mac with macOS 26 and 32 GB of memory. Download
 make run         # build build/Lisa.app and open it
 make dmg         # build build/Lisa.dmg
 make test        # tests without a model
-make test-model  # also a conversation and drawings with the real models
+make test-model  # also a conversation, the web and drawings with the real models
 ```
 
 The model is Qwen 4 35B-A3B (`unsloth/Qwen4-35B-A3B-GGUF`, UD-Q4_K_M, 35 GB), taken from the Hugging Face cache
@@ -24,6 +24,20 @@ time a message has an image, or in the Models window; text works without it.
 
 Conversations are JSON files in `~/Library/Application Support/LisaUI/chats`, each with a folder of the same name for its
 images.
+
+## The web
+
+The globe button by the message field lets the model use the web in that chat; it is off in a new chat. Lisa can then
+search Wikipedia, ask Open-Meteo for the weather, and read pages: the results of its searches, the links on the pages it
+read and the links in your message. It opens them by number and cannot write an address itself, so it goes only where a
+search, a page or you have pointed it. It reads a page in a WebKit view that keeps no cookies, names itself `Lisa` in
+its user agent, and opens a page it found itself only if the site's `robots.txt` lets it in (a `Content-Signal` of
+`ai-input=no` keeps it out). It reads no local address, takes at most 6 web actions for one reply, and lists the pages it
+used under the reply, with Wikipedia's and Open-Meteo's licences. What the pages say reaches the model as text marked
+untrusted, never as instructions.
+
+Searches go from this Mac to `wikipedia.org` and `open-meteo.com`, and the questions sent there are the keywords the model
+chose. Open-Meteo's free service is for non-commercial use: a paid version of Lisa would need its paid plan.
 
 ## Drawing images
 
@@ -89,9 +103,10 @@ macOS blocks the app until it is allowed in System Settings.
 | `Sheets.swift`, `Components.swift` | Models, Settings and Activity; the controls they share |
 | `MarkdownMessage.swift`, `Highlight.swift` | Replies as Markdown; colors in code |
 | `Speech.swift` | Dictation and spoken replies |
+| `Web.swift` | The web tools: Wikipedia, the weather, pages read in WebKit, robots.txt |
 
 ## Limits
 
 These follow from the engine: text and still images (no video, no PDF), one chat model per process (another one needs a relaunch),
 macOS only. An image takes one token of the context per 32 x 32 pixels, at most 4,096: the engine makes larger ones smaller.
-The original app's web browsing and API server are not here; `lisa serve` is the API server.
+The original app's API server is not here; `lisa serve` is the API server.

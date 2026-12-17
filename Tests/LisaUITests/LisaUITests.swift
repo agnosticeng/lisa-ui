@@ -368,3 +368,151 @@ func drawsAndStops() async throws {
     let time = ContinuousClock().measure { _ = Highlight.color(long, language: "swift") }
     print("highlight \(long.utf16.count) characters: \(time)")
 }
+
+// MARK: Web
+
+@Test func webAddressesArePublicPagesOnly() {
+    for good in ["https://en.wikipedia.org/wiki/Swift", "http://example.com/a?b=1"] { #expect(Web.address(URL(string: good)!)?.scheme == "https") }
+    for bad in ["file:///etc/hosts", "https://localhost/", "http://127.0.0.1/", "https://192.168.1.1/admin", "https://[::1]/", "https://printer.local/",
+                "https://user:pass@example.com/", "https://example.com:8443/", "javascript:alert(1)", "https://0x7f000001/", "https://intranet/"] {
+        #expect(Web.address(URL(string: bad)!) == nil, "\(bad)")
+    }
+}
+
+@Test func robotsRulesForLisa() {
+    let robots = Robots("""
+    User-agent: *
+    Disallow: /private/
+    Allow: /private/open$
+    Disallow: /*.pdf$
+
+    User-agent: GPTBot
+    Disallow: /
+    """)
+    #expect(robots.allows(URL(string: "https://a.org/news/1")!))
+    #expect(!robots.allows(URL(string: "https://a.org/private/x")!))
+    #expect(robots.allows(URL(string: "https://a.org/private/open")!))
+    #expect(!robots.allows(URL(string: "https://a.org/files/report.pdf")!) && robots.allows(URL(string: "https://a.org/files/report.pdf?x")!))
+    // A group naming Lisa replaces the one for everyone.
+    let named = Robots("User-agent: *\nDisallow: /\n\nUser-agent: Lisa\nDisallow: /admin")
+    #expect(named.allows(URL(string: "https://a.org/page")!) && !named.allows(URL(string: "https://a.org/admin/x")!))
+    #expect(!Robots("User-agent: *\nDisallow: /").allows(URL(string: "https://a.org/")!))
+    #expect(!Robots("User-agent: *\nContent-Signal: search=yes, ai-input=no\nAllow: /").allows(URL(string: "https://a.org/x")!))
+    #expect(Robots("").allows(URL(string: "https://a.org/x")!))
+}
+
+/// A web that answers from fixtures, and remembers what it was asked.
+final class FakeWeb: @unchecked Sendable {
+    var asked: [String] = []
+    var pages: [String: WebPage] = [:]
+    var web: Web {
+        Web { url in
+            self.asked.append(url.absoluteString)
+            if url.host() == "en.wikipedia.org" {
+                return Data(#"{"query":{"pages":[{"title":"Zorblax","index":1,"fullurl":"https://en.wikipedia.org/wiki/Zorblax","extract":"Zorblax is a fictional mineral."},{"title":"Other","index":2,"fullurl":"https://en.wikipedia.org/wiki/Other","extract":"Something else."}]}}"#.utf8)
+            }
+            throw LisaError("offline")
+        } read: { url, given in
+            self.asked.append("read \(url.absoluteString) \(given)")
+            guard let page = self.pages[url.absoluteString] else { throw LisaError("not found") }
+            return page
+        }
+    }
+}
+
+@Test func webVisitOpensOnlyNumberedLinks() async throws {
+    let fake = FakeWeb()
+    fake.pages["https://en.wikipedia.org/wiki/Zorblax"] = WebPage(title: "Zorblax - Wikipedia", url: URL(string: "https://en.wikipedia.org/wiki/Zorblax")!,
+        text: "Zorblax was first described in 1931 by Ada Quill.", links: [.init(title: "Ada Quill", url: URL(string: "https://quill.example.org/ada")!),
+                                                                           .init(title: "Router", url: URL(string: "http://192.168.0.1/")!)])
+    fake.pages["https://given.example.com/doc"] = WebPage(title: "Given", url: URL(string: "https://given.example.com/doc")!, text: "Given text.")
+    var visit = WebVisit()
+    let intro = visit.start("Summarize https://given.example.com/doc please")
+    #expect(intro.contains("[1] https://given.example.com/doc"))
+    func run(_ tool: String, _ arguments: [String: String]) async throws -> String {
+        try await visit.run(tool, { arguments[$0] }, on: fake.web) { _ in }
+    }
+    let found = try await run("web_search", ["query": "zorblax"])
+    #expect(found.contains("[2] Zorblax") && found.contains("[3] Other") && !found.contains("https://"))
+    let page = try await run("web_open", ["number": "2"])
+    #expect(page.contains("Ada Quill") && page.contains("[4] Ada Quill") && !page.contains("192.168"))
+    #expect(try await run("web_open", ["number": "9"]).hasPrefix("Error:"))
+    #expect(try await run("web_open", ["number": "1"]).contains("Given text."))
+    #expect(fake.asked.contains("read https://given.example.com/doc true") && fake.asked.contains("read https://en.wikipedia.org/wiki/Zorblax false"))
+    #expect(try await run("web_search", ["query": " "]).hasPrefix("Error:"))
+    #expect(try await run("weather", ["place": "Paris"]).hasPrefix("Error:"))
+    // Six actions, then the model must answer.
+    #expect(visit.spent)
+    #expect(try await run("web_open", ["number": "2"]).hasPrefix("No more web actions"))
+    let signed = visit.signed("Zorblax dates from 1931 ([Wikipedia](https://en.wikipedia.org/wiki/Zorblax)).")
+    #expect(signed.contains("Sources:") && signed.contains("CC BY-SA") && signed.contains("given.example.com"))
+}
+
+@Test func replyTextHidesToolCalls() {
+    var reply = ReplyText(thinkClose: nil, toolOpen: "<tool_call>")
+    reply.bytes += "Let me check.\n<tool".utf8
+    #expect(reply.visible == "Let me check.\n")
+    reply.bytes += "_call>\n<function=web_search>".utf8
+    #expect(reply.visible == "Let me check.")
+}
+
+/// The real services, when LISA_WEB_TEST is set: they answer as this app expects, and refuse what they should.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LISA_WEB_TEST"] != nil))
+func liveWeb() async throws {
+    var visit = WebVisit()
+    _ = visit.start("")
+    func run(_ tool: String, _ arguments: [String: String]) async throws -> String {
+        let result = try await visit.run(tool, { arguments[$0] }, on: .live) { _ in }
+        print("== \(tool) \(arguments)\n\(result.prefix(600))")
+        return result
+    }
+    #expect(try await run("web_search", ["query": "Swift programming language", "language": "en"]).contains("[1] Swift"))
+    let page = try await run("web_open", ["number": "1"])
+    #expect(page.contains("Chris Lattner") && page.contains("Links on this page"))
+    #expect(try await run("web_search", ["query": "Union européenne", "language": "fr"]).contains("] Union européenne"))
+    #expect(try await run("weather", ["place": "Vitrolles"]).contains("temperature_2m"))
+    // Stack Overflow's robots.txt lets no program in; a link the user gives is the user's choice.
+    await #expect(throws: LisaError.self) { try await Web.live.read(URL(string: "https://stackoverflow.com/questions/70586562")!, false) }
+}
+
+/// The real model uses the web: it searches, opens a result and answers from the page, which holds facts it cannot know.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LISA_MODEL_TEST"] != nil))
+func webConversation() async throws {
+    let fake = FakeWeb()
+    fake.pages["https://en.wikipedia.org/wiki/Zorblax"] = WebPage(title: "Zorblax - Wikipedia", url: URL(string: "https://en.wikipedia.org/wiki/Zorblax")!,
+        text: "Zorblax is a fictional mineral. It was first described in 1931 by the geologist Ada Quill, in the Vosges mountains.")
+    let live = ProcessInfo.processInfo.environment["LISA_WEB_TEST"] != nil
+    let engine = Engine(web: live ? .live : fake.web), model = ModelChoice.all[0]
+    let engines = EngineFiles()
+    if !engines.has(model.engine) { try await engines.download(model.engine) }
+    _ = try await engine.load(model.id, library: engines.library(model.engine))
+    func ask(_ chat: String, _ history: [Turn], _ message: String, web: Bool = true) async throws -> String {
+        var text = ""
+        for try await event in engine.reply(to: .init(chat: chat, system: "", effort: "off", history: history, message: Turn(user: message), web: web)) {
+            switch event {
+            case .text(let t): text = t
+            case .status(let s): print("  … \(s)")
+            case .log(let l): print("  \(l)")
+            }
+        }
+        print("> \(message)\n\(text)\n")
+        return text
+    }
+    if live {
+        _ = try await ask("live", [], "Who created the Swift programming language? Check Wikipedia.")
+        _ = try await ask("weather", [], "Quel temps fait-il à Marseille aujourd'hui ?")
+        return
+    }
+    let first = try await ask("a", [], "When was Zorblax first described, and by whom? Look it up on Wikipedia.")
+    #expect(first.contains("1931") && first.contains("Quill"))
+    #expect(first.contains("en.wikipedia.org/wiki/Zorblax") && !first.contains("<tool_call>"))
+    #expect(fake.asked.contains("read https://en.wikipedia.org/wiki/Zorblax false"))
+    // The next message continues the session, which still holds the page.
+    let history = [Turn(user: "When was Zorblax first described, and by whom? Look it up on Wikipedia.", assistant: first, complete: true)]
+    let next = try await ask("a", history, "In which mountains?")
+    #expect(next.contains("Vosges"))
+    // Without the web, no tool is offered and nothing is fetched.
+    let asked = fake.asked.count
+    let offline = try await ask("b", [], "Say OK.", web: false)
+    #expect(offline.contains("OK") && fake.asked.count == asked)
+}

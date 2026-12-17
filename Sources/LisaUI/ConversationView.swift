@@ -76,11 +76,12 @@ private struct DropTarget: NSViewRepresentable {
 }
 
 private struct Welcome: View {
+    @EnvironmentObject private var store: AppStore
     var body: some View {
         VStack(spacing: 14) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72).accessibilityHidden(true)
             Text("How can I help?").font(.system(size: 24, weight: .semibold))
-            Text("Everything stays on this Mac.").font(.system(size: 14)).foregroundStyle(.secondary)
+            Text(store.web && !store.drawing ? "Lisa may search the web. The model stays on this Mac." : "Everything stays on this Mac.").font(.system(size: 14)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) { Composer() }
@@ -253,7 +254,7 @@ private struct Composer: View {
                 // One row; a long message grows upwards and the buttons stay at the bottom.
                 HStack(alignment: .bottom, spacing: 6) {
                     if !store.drawing || store.canEdit { attachButton }
-                    if store.drawing { sizeMenu }
+                    if store.drawing { sizeMenu } else { webButton }
                     // Writing is always possible, sending once the model is free.
                     TextField(placeholder, text: $store.draft, axis: .vertical)
                         .focused($focused).textFieldStyle(.plain).font(.system(size: 14)).lineSpacing(2).lineLimit(1...10)
@@ -311,6 +312,14 @@ private struct Composer: View {
             Image(systemName: "plus").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 30, height: 30).contentShape(Circle())
         }
         .help("Attach images").accessibilityLabel("Attach images")
+    }
+    private var webButton: some View {
+        Button { store.web.toggle() } label: {
+            Image(systemName: "globe").font(.system(size: 15)).foregroundStyle(store.web ? Color.accentColor : .secondary).frame(width: 30, height: 30)
+                .background(store.web ? Color.accentColor.opacity(0.15) : .clear, in: Circle()).contentShape(Circle())
+        }
+        .help(store.web ? "Web on: Lisa searches Wikipedia, checks the weather with Open-Meteo and opens the pages it needs" : "Let Lisa use the web in this chat")
+        .accessibilityLabel("Use the web").accessibilityAddTraits(store.web ? .isSelected : [])
     }
     private var placeholder: String {
         if !store.drawing { return "Ask Lisa" }

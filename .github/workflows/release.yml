@@ -89,4 +89,4 @@ jobs:
             notes+=" This build is not notarized: macOS blocks it the first time; allow it in System Settings > Privacy & Security > Open Anyway."
           fi
           gh release create "$GITHUB_REF_NAME" build/Lisa.dmg --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Lisa $VERSION" --notes "$notes" --generate-notes
+            --title "$GITHUB_REF_NAME" --notes "$notes" --generate-notes

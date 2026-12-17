@@ -88,6 +88,8 @@ import UniformTypeIdentifiers
     var turns: [Turn] { current?.turns ?? [] }
     var draft: String { get { current?.draft ?? "" } set { edit { $0.draft = newValue } } }
     var draftImages: [String] { current?.draftImages ?? [] }
+    /// Whether the model may use the web in this chat.
+    var web: Bool { get { current?.web ?? false } set { edit { $0.web = newValue } } }
     var system: String { get { current?.system ?? Self.defaultSystem } set { edit { $0.system = newValue } } }
 
     func start() async {
@@ -343,7 +345,7 @@ import UniformTypeIdentifiers
         guard let files, let chat = current else { return }
         speech.stop()
         let request = Engine.Request(chat: chat.id, system: chat.system, effort: efforts.contains(effort) ? effort : "",
-                                     history: chat.turns.filter { $0.complete && $0.drawing == nil }, message: turn, images: files.images(chat.id))
+                                     history: chat.turns.filter { $0.complete && $0.drawing == nil }, message: turn, images: files.images(chat.id), web: chat.web ?? false)
         func updateTurn(_ change: (inout Turn) -> Void) { update(chat.id) { change(&$0.turns[$0.turns.count - 1]) } }
         update(chat.id) { $0.turns.append(turn); $0.updated = .now }
         replyingID = chat.id
