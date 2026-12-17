@@ -39,6 +39,22 @@ let hovers = true
 let hovers = false
 #endif
 
+/// A phone is read at arm's length: the Mac's 14 pt text is 17 pt there, as is iOS's own body text, and every fixed size grows alike.
+#if os(macOS)
+let textScale: CGFloat = 1
+#else
+let textScale: CGFloat = 17.0 / 14
+#endif
+/// The side of the round buttons beside the message field.
+let controlSide: CGFloat = hovers ? 30 : 36
+
+extension Font {
+    /// A size given for the Mac, scaled for this device.
+    static func ui(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: size * textScale, weight: weight, design: design)
+    }
+}
+
 extension Shape where Self == RoundedRectangle {
     static func rounded(_ radius: CGFloat) -> Self { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 }
@@ -70,7 +86,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).contentTransition(.symbolEffect(.replace))
-                .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 26, height: 26)
+                .font(.ui(12)).foregroundStyle(.secondary).frame(width: 26, height: 26)
         }
         .buttonStyle(HoverStyle(radius: 6)).help(help).accessibilityLabel(help)
     }

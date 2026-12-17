@@ -12,7 +12,7 @@ struct ConversationView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             if dropping {
-                Label("Drop images to attach them", systemImage: "photo").font(.system(size: 15, weight: .medium))
+                Label("Drop images to attach them", systemImage: "photo").font(.ui(15, weight: .medium))
                     .padding(.horizontal, 18).padding(.vertical, 12).glassEffect(.regular, in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(.background.opacity(0.7)).allowsHitTesting(false)
             }
@@ -42,8 +42,8 @@ struct ConversationView: View {
     private var modelSelector: some View {
         Button { store.panel = .models } label: {
             HStack(spacing: 6) {
-                Text(store.modelName).font(.system(size: 14, weight: .medium)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Text(store.modelName).font(.ui(14, weight: .medium)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.ui(10, weight: .semibold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).frame(minHeight: 30).contentShape(Rectangle())
         }
@@ -92,8 +92,8 @@ private struct Welcome: View {
             // The app's asset catalog has the icon's picture under this name: iOS gives no app its own icon.
             Image("Lisa").resizable().frame(width: 72, height: 72).clipShape(.rounded(16)).accessibilityHidden(true)
 #endif
-            Text("How can I help?").font(.system(size: 24, weight: .semibold))
-            Text(store.web && !store.drawing ? "Lisa may search the web. The model stays on \(thisDevice)." : "Everything stays on \(thisDevice).").font(.system(size: 14)).foregroundStyle(.secondary)
+            Text("How can I help?").font(.ui(24, weight: .semibold))
+            Text(store.web && !store.drawing ? "Lisa may search the web. The model stays on \(thisDevice)." : "Everything stays on \(thisDevice).").font(.ui(14)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) { Composer() }
@@ -107,7 +107,7 @@ private struct Transcript: View {
     @State private var atBottom = true
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: hovers ? 16 : 28) {
                 ForEach(Array(store.turns.enumerated()), id: \.offset) { TurnView(turn: $1, last: $0 == store.turns.count - 1) }
             }
             .frame(maxWidth: columnWidth)
@@ -142,7 +142,7 @@ private struct Transcript: View {
     }
     private var endButton: some View {
         Button { withAnimation(.smooth) { position.scrollTo(edge: .bottom) } } label: {
-            Image(systemName: "arrow.down").font(.system(size: 13, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle())
+            Image(systemName: "arrow.down").font(.ui(13, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle())
         }
         .buttonStyle(.plain).glassEffect(.regular.interactive(), in: Circle())
         .help("Go to the end").accessibilityLabel("Go to the end")
@@ -158,13 +158,13 @@ private struct TurnView: View {
     /// The image shown in Quick Look.
     @State private var preview: URL?
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: hovers ? 18 : 20) {
             VStack(alignment: .trailing, spacing: 8) {
                 if !turn.images.isEmpty { images }
                 if !turn.user.isEmpty {
                     Text(turn.user).lineSpacing(4).textSelection(.enabled)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(.primary.opacity(0.08), in: .rounded(18))
+                        .padding(.horizontal, 14).padding(.vertical, hovers ? 10 : 12)
+                        .background(.primary.opacity(0.08), in: .rounded(hovers ? 18 : 22))
                 }
             }
             .frame(maxWidth: 540, alignment: .trailing)
@@ -176,7 +176,7 @@ private struct TurnView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.system(size: 14))
+        .font(.ui(14))
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .quickLookPreview($preview)
@@ -235,7 +235,7 @@ private struct TurnView: View {
 #if os(macOS)
                 IconButton(icon: "square.and.arrow.down", help: "Save image…") { savePicture(file) }
 #else
-                ShareLink(item: file) { Image(systemName: "square.and.arrow.up").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 26, height: 26) }
+                ShareLink(item: file) { Image(systemName: "square.and.arrow.up").font(.ui(12)).foregroundStyle(.secondary).frame(width: 26, height: 26) }
                     .accessibilityLabel("Share image")
 #endif
                 IconButton(icon: "arrow.clockwise", help: "Draw another") { store.redraw(turn) }.disabled(!store.canRetry(turn))
@@ -286,9 +286,9 @@ private struct Composer: View {
                     if store.drawing { sizeMenu } else { webButton }
                     // Writing is always possible, sending once the model is free.
                     TextField(placeholder, text: $store.draft, axis: .vertical).accessibilityIdentifier("message")
-                        .focused($focused).textFieldStyle(.plain).font(.system(size: 14)).lineSpacing(2).lineLimit(1...10)
+                        .focused($focused).textFieldStyle(.plain).font(.ui(14)).lineSpacing(2).lineLimit(1...10)
                         .onSubmit(store.send)
-                        .padding(.vertical, 6).frame(minHeight: 30)
+                        .padding(.vertical, 6).frame(minHeight: controlSide)
                     VoiceButton(speech: store.speech) { store.draft = $0 } onError: { store.error = $0 }
                     if store.replyingHere { stopButton } else { sendButton }
                 }
@@ -298,7 +298,7 @@ private struct Composer: View {
             .buttonStyle(.plain)
             .contentShape(Rectangle())
             .onTapGesture { focused = true }
-            .glassEffect(.regular, in: .rounded(24))
+            .glassEffect(.regular, in: .rounded(hovers ? 24 : 28))
             .fileImporter(isPresented: $choosing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
                 switch result {
                 case .success(let files): files.forEach { store.attach($0) }
@@ -328,7 +328,7 @@ private struct Composer: View {
                     Thumbnail(file: store.image(name), side: 64).accessibilityElement().accessibilityLabel("Attached image")
                         .overlay(alignment: .topTrailing) {
                             Button { store.removeImage(name) } label: {
-                                Image(systemName: "xmark.circle.fill").font(.system(size: 16))
+                                Image(systemName: "xmark.circle.fill").font(.ui(16))
                                     .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6)).padding(4).contentShape(.rect)
                             }
                             .help("Remove image").accessibilityLabel("Remove image")
@@ -340,13 +340,13 @@ private struct Composer: View {
     }
     private var attachButton: some View {
         Button { choosing = true } label: {
-            Image(systemName: "plus").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 30, height: 30).contentShape(Circle())
+            Image(systemName: "plus").font(.ui(15)).foregroundStyle(.secondary).frame(width: controlSide, height: controlSide).contentShape(Circle())
         }
         .help("Attach images").accessibilityLabel("Attach images")
     }
     private var webButton: some View {
         Button { store.web.toggle() } label: {
-            Image(systemName: "globe").font(.system(size: 15)).foregroundStyle(store.web ? Color.accentColor : .secondary).frame(width: 30, height: 30)
+            Image(systemName: "globe").font(.ui(15)).foregroundStyle(store.web ? Color.accentColor : .secondary).frame(width: controlSide, height: controlSide)
                 .background(store.web ? Color.accentColor.opacity(0.15) : .clear, in: Circle()).contentShape(Circle())
         }
         .help(store.web ? "Web on: Lisa searches Wikipedia, checks the weather with Open-Meteo and opens the pages it needs" : "Let Lisa use the web in this chat")
@@ -380,8 +380,8 @@ private struct Composer: View {
     }
     private var sendButton: some View {
         Button(action: store.send) {
-            Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(store.canSend ? Color.white : .secondary).frame(width: 30, height: 30)
+            Image(systemName: "arrow.up").font(.ui(14, weight: .semibold))
+                .foregroundStyle(store.canSend ? Color.white : .secondary).frame(width: controlSide, height: controlSide)
                 .background(store.canSend ? Color.accentColor : .primary.opacity(0.1), in: Circle()).contentShape(Circle())
         }
         .disabled(!store.canSend).animation(.easeOut(duration: 0.15), value: store.canSend)
@@ -390,7 +390,7 @@ private struct Composer: View {
     private var stopButton: some View {
         Button(action: store.stop) {
             RoundedRectangle.rounded(2.5).fill(Color.window).frame(width: 10, height: 10)
-                .frame(width: 30, height: 30).background(Color.label, in: Circle()).contentShape(Circle())
+                .frame(width: controlSide, height: controlSide).background(Color.label, in: Circle()).contentShape(Circle())
         }
         .keyboardShortcut(.cancelAction).help("Stop (esc)").accessibilityLabel("Stop")
     }

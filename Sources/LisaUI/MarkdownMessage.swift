@@ -62,12 +62,12 @@ struct MarkdownDocument {
     }
 }
 
-private let codeFont = Font.system(size: 13, design: .monospaced)
+private let codeFont = Font.ui(13, design: .monospaced)
 
 struct MarkdownMessage: View {
     let text: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: hovers ? 12 : 14) {
             ForEach(MarkdownDocument(text).sections) { section in
                 if section.isTable { MarkdownTable(cells: section.blocks) } else if let block = section.blocks.first { row(block) }
             }
@@ -89,8 +89,8 @@ struct MarkdownMessage: View {
     }
     @ViewBuilder private func content(_ block: MarkdownDocument.Block) -> some View {
         switch block.kind {
-        case .header(let level):
-            Text(block.styled).id(block.text).font(.system(size: [22, 19, 16, 14][min(level, 4) - 1], weight: .semibold))
+        case .header:
+            Text(block.styled).id(block.text).font(.ui(14, weight: .bold))
                 .padding(.top, 6).accessibilityAddTraits(.isHeader)
         case .codeBlock(let language): CodeBlock(language: language ?? "", text: String(block.text.characters))
         case .thematicBreak: Divider().padding(.vertical, 4)
@@ -147,7 +147,7 @@ private struct MarkdownTable: View {
         case .right: (.trailing, .topTrailing)
         default: (.leading, .topLeading)
         }
-        return Text(block?.styled ?? "").font(.system(size: 13, weight: header ? .semibold : .regular)).lineSpacing(3).multilineTextAlignment(text)
+        return Text(block?.styled ?? "").font(.ui(13, weight: header ? .semibold : .regular)).lineSpacing(3).multilineTextAlignment(text)
             .padding(.horizontal, 14).padding(.vertical, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frame)
             .background { Rectangle().fill(.primary.opacity(header ? 0.04 : 0)) }

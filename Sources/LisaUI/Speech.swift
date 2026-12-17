@@ -65,7 +65,7 @@ struct VoiceButton: View {
             if speech.recording { speech.stop() } else { Task { await speech.record(onText: onText, onError: onError) } }
         } label: {
             Image(systemName: speech.recording ? "mic.fill" : "mic").contentTransition(.symbolEffect(.replace))
-                .font(.system(size: 15)).frame(width: 30, height: 30)
+                .font(.ui(15)).frame(width: controlSide, height: controlSide)
         }
         .foregroundStyle(speech.recording ? Color.red : .secondary)
         .help(speech.recording ? "Stop dictation" : "Dictate a message").accessibilityLabel(speech.recording ? "Stop dictation" : "Dictate")

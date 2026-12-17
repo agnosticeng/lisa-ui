@@ -37,7 +37,7 @@ struct PanelView: View {
     private var log: String { store.logs.joined(separator: "\n") }
     private var activity: some View {
         ScrollView {
-            Text(log).font(.system(size: 12, design: .monospaced)).lineSpacing(5)
+            Text(log).font(.ui(12, design: .monospaced)).lineSpacing(5)
                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(20)
         }
         .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
@@ -49,7 +49,7 @@ private struct ModelsView: View {
     var body: some View {
         VStack(spacing: 6) {
             columns(Text("Model"), Text("Engine"), Text("Size"), Text(""))
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                .font(.ui(11, weight: .medium)).foregroundStyle(.secondary)
             VStack(spacing: 0) {
                 ForEach(store.models) { model in
                     if model.id != store.models.first?.id { Divider().padding(.leading, 56) }
@@ -89,7 +89,7 @@ private struct ModelsView: View {
     private func name(_ model: ModelChoice) -> some View {
         let used = store.isUsed(model)
         return HStack(spacing: 12) {
-            Image(systemName: model.draws ? "paintbrush" : "text.bubble").font(.system(size: 13, weight: .medium))
+            Image(systemName: model.draws ? "paintbrush" : "text.bubble").font(.ui(13, weight: .medium))
                 .foregroundStyle(used ? Color.accentColor : .secondary).frame(width: 30, height: 30)
                 .background(used ? Color.accentColor.opacity(0.18) : .primary.opacity(0.08), in: .rounded(7))
                 .accessibilityLabel("In use").accessibilityHidden(!used).help(used ? "In use" : "")
@@ -117,7 +117,7 @@ private struct ModelsView: View {
         let engine = store.engine(for: model)
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: "cpu").font(.system(size: 12)).foregroundStyle(.secondary).accessibilityHidden(true)
+                Image(systemName: "cpu").font(.ui(12)).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(engine.name).font(.body.weight(.medium))
                 // The versions line up on the column's right edge.
                 Spacer(minLength: 0)
@@ -177,7 +177,7 @@ private struct SettingsView: View {
                 Toggle("Speak replies", isOn: $store.speakReplies)
             }
             Section {
-                TextEditor(text: $store.system).font(.system(size: 13)).scrollContentBackground(.hidden)
+                TextEditor(text: $store.system).font(.ui(13)).scrollContentBackground(.hidden)
                     .frame(height: 96).disabled(started).foregroundStyle(started ? .secondary : .primary)
                     .accessibilityLabel("System instructions")
             } header: {
