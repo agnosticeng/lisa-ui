@@ -78,11 +78,8 @@ private struct ModelsView: View {
                 engine.frame(width: 136, alignment: .leading)
                 size.frame(width: 72, alignment: .trailing)
             }
-            // Gone when no model has anything to do.
-            if store.models.contains(where: { !store.isUsed($0) || lacksVision($0) }) {
-                // Keeps its width in a row with nothing to do.
-                Color.clear.frame(width: 92, height: 1).overlay(alignment: .trailing) { action.fixedSize() }
-            }
+            // Keeps its width in every row.
+            Color.clear.frame(width: 92, height: 1).overlay(alignment: .trailing) { action.fixedSize() }
         }
         .lineLimit(1).padding(.horizontal, 14)
     }
@@ -132,8 +129,8 @@ private struct ModelsView: View {
 #endif
                     .disabled(store.loadingModel != nil)
             } else if let running = store.runningEngines[model.id], running != engine {
-                // The engine that runs stays until the app quits.
-                Text("Reopen Lisa to use it").foregroundStyle(.secondary)
+                // The engine that runs stays until its model is unloaded.
+                Text("Used at its next load").foregroundStyle(.secondary)
             }
         }
     }
@@ -145,15 +142,21 @@ private struct ModelsView: View {
         } else if !store.local.contains(model.id) {
             Button("Get") { store.startDownload(model) }.buttonStyle(.borderedProminent)
                 .disabled(!store.ready || store.downloading != nil || !model.fits)
-        } else if !store.isUsed(model), model.draws || store.loadedModel == model.id {
-            // The one that draws loads with its first image.
-            Button("Use") { store.use(model) }.disabled(!model.fits)
         } else if !store.isUsed(model) {
-            // The engine loads one model per process.
-            Button("Load") { store.use(model) }.disabled(store.busy || store.loadedModel != nil || !model.fits)
-        } else if lacksVision(model) {
-            Button("Add images") { store.startDownload(model) }.disabled(store.downloading != nil)
-                .help("Downloads the file the model reads images with (\(model.vision!.size.formatted(.byteCount(style: .file))))")
+            // The model in memory gives way to it; one that draws loads with its first image.
+            Button("Use") { store.use(model) }.disabled(store.busy || store.updatingEngine || !model.fits)
+        } else {
+            // The model in memory, the one messages go to
+            VStack(alignment: .trailing, spacing: 4) {
+                Label("In use", systemImage: "checkmark.circle.fill").font(.body.weight(.medium)).foregroundStyle(Color.accentColor)
+                if lacksVision(model) {
+                    Button("Add images") { store.startDownload(model) }.disabled(store.downloading != nil)
+#if os(macOS)
+                        .buttonStyle(.link)
+#endif
+                        .help("Downloads the file the model reads images with (\(model.vision!.size.formatted(.byteCount(style: .file))))")
+                }
+            }
         }
     }
 }

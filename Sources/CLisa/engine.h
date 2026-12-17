@@ -12,7 +12,10 @@
     X(calls_for)
 
 #define X(name) __typeof__(lisa_##name) *name;
-typedef struct { LISA_API(X) } lisa_api;
+typedef struct {
+    LISA_API(X)
+    __typeof__(lisa_unload) *unload; // NULL before lisa-text v0.0.11, which keeps its model until the app quits
+} lisa_api;
 #undef X
 
 typedef struct {
@@ -22,6 +25,7 @@ typedef struct {
     __typeof__(lisa_draw_error) *error;
     __typeof__(lisa_draw_edit) *edit; // these two: NULL in v0.0.5, which draws from text only
     __typeof__(lisa_draw_fit) *fit;
+    __typeof__(lisa_draw_unload) *unload; // NULL before lisa-image v0.0.10, which keeps its model until the app quits
 } lisa_draw_api;
 
 #define LISA_FIND(field, symbol) if (!(api->field = (__typeof__(api->field))dlsym(library, symbol))) return dlerror();
@@ -39,6 +43,7 @@ static inline const char *lisa_open(const char *path, lisa_api *api) {
 #define X(name) api->name = lisa_##name;
     LISA_API(X)
 #undef X
+    api->unload = lisa_unload;
     return NULL;
 #endif
     void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -46,6 +51,7 @@ static inline const char *lisa_open(const char *path, lisa_api *api) {
 #define X(name) LISA_FIND(name, "lisa_" #name)
     LISA_API(X)
 #undef X
+    api->unload = (__typeof__(api->unload))dlsym(library, "lisa_unload");
     return NULL;
 }
 
@@ -54,7 +60,7 @@ static inline const char *lisa_draw_open(const char *path, lisa_draw_api *api) {
 #if TARGET_OS_IPHONE
     (void)path;
     api->load = lisa_draw_load; api->draw = lisa_draw; api->png = lisa_draw_png; api->error = lisa_draw_error;
-    api->edit = lisa_draw_edit; api->fit = lisa_draw_fit;
+    api->edit = lisa_draw_edit; api->fit = lisa_draw_fit; api->unload = lisa_draw_unload;
     return NULL;
 #endif
     void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -65,5 +71,6 @@ static inline const char *lisa_draw_open(const char *path, lisa_draw_api *api) {
     LISA_FIND(error, "lisa_draw_error")
     api->edit = (__typeof__(api->edit))dlsym(library, "lisa_draw_edit");
     api->fit = (__typeof__(api->fit))dlsym(library, "lisa_draw_fit");
+    api->unload = (__typeof__(api->unload))dlsym(library, "lisa_draw_unload");
     return NULL;
 }

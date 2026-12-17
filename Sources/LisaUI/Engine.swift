@@ -7,7 +7,7 @@ struct LisaError: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-/// The lisa engine. It holds one model per process and one session: the conversation on screen.
+/// The lisa engine. It holds one model at a time and one session: the conversation on screen.
 actor Engine {
     enum Event: Sendable {
         /// What the reply is doing before its first visible word.
@@ -63,6 +63,13 @@ actor Engine {
         let format = ChatFormat(info: info, api: api)
         self.format = format
         return format.efforts
+    }
+
+    /// The model gone and its memory given back, for another load. The session and the images' tokens go with it.
+    func unload() throws {
+        guard let unload = api.unload else { throw LisaError("This version of the engine keeps its model until Lisa quits. Update it in Models, or quit and reopen Lisa.") }
+        unload()
+        format = nil; session = -1; held = nil; images = [:]; visit = WebVisit()
     }
 
     /// The stream ends when the reply is complete. Cancelling the task that reads it stops the reply.

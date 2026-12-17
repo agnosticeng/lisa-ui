@@ -106,11 +106,10 @@ at most 1024 x 1024 (about three minutes on that phone). It does not edit pictur
 one folder: on iOS the app gives it a folder of links to them (`ModelCache.linked`).
 
 Choose a model that draws in the Models window, and each message is a prompt for an image, at one of four sizes; choose the
-chat model there to go back. Changing is immediate, and a chat may have both; the engine holds one model that draws until
-the app quits. Qwen Image uses [Qwen-Image-2.1-Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) (32.5 GB), downloaded from the Models window or
+chat model there to go back. A chat may have both. One model is in memory at a time: choosing another unloads it, and
+a model that draws loads with its first image. Qwen Image uses [Qwen-Image-2.1-Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) (32.5 GB), downloaded from the Models window or
 taken from the Hugging Face cache. **Its weights are under the Qwen Research License: non-commercial use only.** The app
-offers it on a Mac with 96 GB of memory or more: the largest image takes 30 GB, 17 GB more as it starts, and the chat model
-stays loaded beside it. That limit is an estimate; only a Mac with 128 GB was tried.
+offers it on a Mac with 96 GB of memory or more: the largest image takes 30 GB, and 17 GB more as it starts. That limit is an estimate; only a Mac with 128 GB was tried.
 
 A click opens the image, and below it are buttons to save it, draw another or edit it. The chat model sees neither the
 prompts nor the images drawn.
@@ -122,7 +121,7 @@ name them `<image1>`, `<image2>`, in order. The result keeps the first image's p
 
 Each model in `Models.swift` names its recommended engine. An engine (`EngineRelease.swift`) has a name, a version, an
 address and a checksum. There are two, released separately, both from [lisa-c's releases](https://github.com/agnosticeng/lisa-c/releases):
-lisa-text v0.0.9 for chat and lisa-image v0.0.8 for drawing. The app downloads lisa-text when it loads the model and lisa-image
+lisa-text v0.0.11 for chat and lisa-image v0.0.10 for drawing. The app downloads lisa-text when it loads the model and lisa-image
 with the first image, checks them, and keeps them in `~/Library/Application Support/LisaUI/engine`.
 
 They must have the interfaces of `lisa.h` and `lisa-image.h` in `Sources/CLisa`. When a release changes one, copy it there.
@@ -175,6 +174,6 @@ macOS blocks the app until it is allowed in System Settings.
 
 ## Limits
 
-These follow from the engine: text and still images (no video, no PDF), one chat model per process (another one needs a relaunch),
+These follow from the engine: text and still images (no video, no PDF), one model in memory at a time,
 drawing on the Mac only. An image takes one token of the context per 32 x 32 pixels, at most 4,096: the engine makes larger ones smaller.
 The original app's API server is not here; `lisa serve` is the API server.

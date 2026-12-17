@@ -52,8 +52,9 @@ import UniformTypeIdentifiers
     @Published private(set) var drawingProgress = 0.0
     /// Whether the model that draws is the one chosen, and at which of Drawing.sizes it does.
     @AppStorage("lisa.draws") private var draws = false
-    /// The model that draws last chosen, when several are installed.
+    /// The model that draws last chosen, when several are installed, and the one to chat with.
     @AppStorage("lisa.imageModel") private var chosenImageModel = ""
+    @AppStorage("lisa.chatModel") private var chosenChatModel = ""
     @AppStorage("lisa.imageSize") var imageSize = 0
     /// The same for an edited image; below 0, one of Drawing.sides with the image's own proportions.
     @AppStorage("lisa.editSize") var editSize = -1
@@ -77,12 +78,44 @@ import UniformTypeIdentifiers
     /// Whether messages are prompts to draw: the model that draws is the one in use.
     var drawing: Bool { draws && imageModel != nil }
     func isUsed(_ model: ModelChoice) -> Bool { model.draws ? drawing && model.id == imageModel?.id : !drawing && model.id == loadedModel }
-    /// Both stay ready once loaded, so changing between chat and drawing is immediate.
+    /// One model is in memory at a time: the one chosen. Choosing another unloads it; the one that draws loads with its
+    /// first image, a model to chat with at once.
     func use(_ model: ModelChoice) {
+        guard !busy, !updatingEngine else { return }
         draws = model.draws
-        if model.draws { chosenImageModel = model.id }
+        if model.draws { chosenImageModel = model.id } else { chosenChatModel = model.id }
         panel = nil
-        Task { if model.draws { await checkEditing() } else { await load(model) } }
+        Task {
+            if model.draws {
+                await unloadChat()
+                await unloadPainter(keeping: model)
+                await checkEditing()
+            } else {
+                await unloadPainter()
+                if loadedModel != model.id { await unloadChat() }
+                await load(model)
+            }
+        }
+    }
+    /// The model to chat with, when it is in memory.
+    private func unloadChat() async {
+        guard let id = loadedModel else { return }
+        do {
+            try await engine.unload()
+            loadedModel = nil; efforts = []
+            runningEngines[id] = nil
+            log("Unloaded \(id)")
+        } catch { fail("Unloading \(id)", error) }
+    }
+    /// The model that draws, when one is in memory and it is not `keeping`.
+    private func unloadPainter(keeping: ModelChoice? = nil) async {
+        for model in models where model.draws && model.id != keeping?.id && runningEngines[model.id] != nil {
+            do {
+                try await painter.unload()
+                runningEngines[model.id] = nil
+                log("Unloaded \(model.id)")
+            } catch { fail("Unloading \(model.id)", error) }
+        }
     }
     func canRetry(_ turn: Turn) -> Bool { turn.drawing != nil ? canDraw && (turn.images.isEmpty || canEdit) : !drawing && canAsk && blind == nil }
     /// The model in use, when this chat has images and the file to read them is missing.
@@ -111,7 +144,10 @@ import UniformTypeIdentifiers
         if let chat = chats.first { activeID = chat.id } else { newChat() }
         refreshModels()
         Task { await checkEditing() }
-        if let model = models.first(where: { !$0.draws && $0.fits && local.contains($0.id) }) { await load(model) } else { panel = .models }
+        // Drawing, nothing loads before the first image.
+        let usable = models.filter { !$0.draws && $0.fits && local.contains($0.id) }
+        if drawing { return }
+        if let model = usable.first(where: { $0.id == chosenChatModel }) ?? usable.first { await load(model) } else { panel = .models }
     }
 
     private func log(_ line: String) { logs = (logs + ["\(Date.now.formatted(date: .omitted, time: .standard))  \(line)"]).suffix(500) }
@@ -273,8 +309,9 @@ import UniformTypeIdentifiers
             lastEngine = release.id
             log("Model ready in \((ContinuousClock.now - start).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))")
         } catch {
-            // The engine cannot load again in this process once a load failed half way.
-            fail("The load", error, advice: "\n\nQuit and reopen Lisa to try again.")
+            // A load that failed half way leaves part of a model: unloaded, another load may be tried.
+            let cleared = (try? await engine.unload()) != nil
+            fail("The load", error, advice: cleared ? "" : "\n\nQuit and reopen Lisa to try again.")
         }
     }
 
@@ -288,8 +325,8 @@ import UniformTypeIdentifiers
         if release != model.engine { saveUpdate(update, release.name) }
         return result
     }
-    /// Have the engine that draws, when it is in use, and see whether it edits images. The one that runs stays until the
-    /// app quits.
+    /// Have the engine that draws, when it is in use, and see whether it edits images. The one that runs stays until its
+    /// model is unloaded.
     private func checkEditing() async {
         guard let model = imageModel else { return }
         let release = runningEngines[model.id] ?? engine(for: model)
@@ -308,9 +345,11 @@ import UniformTypeIdentifiers
     private func startPainter() async throws {
         guard let model = imageModel else { throw LisaError("The model that draws is not installed.") }
         guard runningEngines[model.id] == nil else { return }
-        // The engine holds one model per process.
-        if let other = models.first(where: { $0.draws && runningEngines[$0.id] != nil }) {
-            throw LisaError("Lisa draws with \(other.name) until it quits. Quit and reopen it to draw with \(model.name).")
+        // One model in memory at a time: the one to chat with, or another that draws, goes first.
+        await unloadChat()
+        await unloadPainter(keeping: model)
+        if loadedModel != nil || models.contains(where: { $0.draws && runningEngines[$0.id] != nil }) {
+            throw LisaError("The model in memory could not be unloaded. Quit and reopen Lisa to draw with \(model.name).")
         }
         let release = engine(for: model)
         if !engines.has(release) {
@@ -333,7 +372,7 @@ import UniformTypeIdentifiers
             downloading = nil
             refreshModels()
             // Out of this task, whose late cancel must not reach the load.
-            if !model.draws, local.contains(model.id) { Task { await load(model) } }
+            if !model.draws, local.contains(model.id), loadedModel == nil, !drawing { Task { await load(model) } }
         }
     }
     /// What arrived stays on disk: the next download continues it.

@@ -26,7 +26,7 @@ struct Drawing: Codable, Equatable, Sendable {
 #endif
 }
 
-/// The engine that draws images, lisa-image. It holds one model per process and draws one image at a time.
+/// The engine that draws images, lisa-image. It holds one model at a time and draws one image at a time.
 actor Painter {
     /// The most images one request edits.
     static let most = Int(LISA_DRAW_IMAGES_MAX)
@@ -56,6 +56,14 @@ actor Painter {
         if let problem = lisa_draw_open(library.path, &api) { throw LisaError("The image engine does not fit this app: \(String(cString: problem))") }
         guard api.load(model) == 0 else { throw failure }
         loaded = true
+    }
+
+    /// The model gone and its memory given back, for another load.
+    func unload() throws {
+        guard loaded else { return }
+        guard let unload = api.unload else { throw LisaError("This version of the image engine keeps its model until Lisa quits. Update it in Models, or quit and reopen Lisa.") }
+        unload()
+        loaded = false
     }
 
     /// Whether the engine in `library` edits images: the first releases only draw.

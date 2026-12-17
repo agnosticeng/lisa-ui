@@ -128,16 +128,16 @@ func picture(_ disc: NSColor, on ground: NSColor, side: Int = 256, as type: NSBi
     let pinned = EngineRelease.text
     // Each package has its own releases, listed together: only the engine's own count, and the highest version wins.
     func answer(_ version: String, digest: String) -> Data {
-        let releases = ["lisa-image-v0.0.12", "lisa-text-v0.0.10", "lisa-text-\(version)", "lisa-cli-v0.0.11", "v0.0.13"].map { tag in
+        let releases = ["lisa-image-v0.0.13", "lisa-text-v0.0.10", "lisa-text-\(version)", "lisa-cli-v0.0.11", "v0.0.13"].map { tag in
             #"{"tag_name":"\#(tag)","assets":[{"name":"\#(tag)-macos-arm64.tar.gz","browser_download_url":"https://e.org/\#(tag)","size":5,"digest":"\#(digest)"}]}"#
         }
         return Data("[\(releases.joined(separator: ","))]".utf8)
     }
-    let digest = String(repeating: "ab", count: 32), newer = try pinned.latest(in: answer("v0.0.11", digest: "sha256:" + digest))
-    #expect(newer.version == "v0.0.11" && newer.url.lastPathComponent == "lisa-text-v0.0.11" && newer.sha256 == digest && newer.size == 5 && newer.isNewer(than: pinned) && !pinned.isNewer(than: newer) && !pinned.isNewer(than: pinned))
-    #expect(throws: LisaError.self) { try pinned.latest(in: answer("v0.0.11", digest: "")) }
+    let digest = String(repeating: "ab", count: 32), newer = try pinned.latest(in: answer("v0.0.12", digest: "sha256:" + digest))
+    #expect(newer.version == "v0.0.12" && newer.url.lastPathComponent == "lisa-text-v0.0.12" && newer.sha256 == digest && newer.size == 5 && newer.isNewer(than: pinned) && !pinned.isNewer(than: newer) && !pinned.isNewer(than: pinned))
+    #expect(throws: LisaError.self) { try pinned.latest(in: answer("v0.0.12", digest: "")) }
     #expect(try pinned.latest(in: answer("../x", digest: "sha256:" + digest)).version == "v0.0.10")
-    #expect(try EngineRelease.image.latest(in: answer("v0.0.11", digest: "sha256:" + digest)).version == "v0.0.12")
+    #expect(try EngineRelease.image.latest(in: answer("v0.0.11", digest: "sha256:" + digest)).version == "v0.0.13")
     #expect(throws: LisaError.self) { try pinned.latest(in: Data("[]".utf8)) }
     #expect(!newer.isNewer(than: .image))
     // The one installed before this version of the app does not count as this one.
@@ -284,6 +284,7 @@ func conversation() async throws {
     try Data("broken".utf8).write(to: files.images("images").appending(path: "bad.png"))
     await #expect(throws: LisaError.self) { try await ask("g", [], "What is this?", images: ["bad.png"], effort: "off") }
     #expect(try await ask("f", looked, "What color is the first disc?", effort: "off").text.lowercased().contains("red"))
+    try await engine.unload() // the next test loads in the same process
 }
 
 /// FLUX.2 klein from the Hugging Face cache, as the iOS app gives it to the engine: a folder of links to its three
@@ -308,6 +309,39 @@ func kleinDrawsFromItsParts() async throws {
     #expect(bitmap.pixelsWide == 512 && bitmap.pixelsHigh == 512 && steps == steps.sorted())
     let middle = try #require(bitmap.colorAt(x: 256, y: 256)?.usingColorSpace(.sRGB))
     #expect(middle.redComponent > 0.6 && middle.greenComponent < 0.4)
+    try await painter.unload() // the next test loads in the same process
+}
+
+/// One model in memory at a time: each engine unloads its model, loads another, and the first again, which answers
+/// and draws as before.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LISA_MODEL_TEST"] != nil))
+func unloadsAndLoadsAgain() async throws {
+    let small = try #require(ModelChoice.all.first { $0.id.hasPrefix("LiquidAI/") }), large = ModelChoice.all[0]
+    let klein = try #require(ModelChoice.all.first { $0.draws && $0.id.contains("klein") })
+    let engines = EngineFiles(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+    defer { try? FileManager.default.removeItem(at: engines.directory) }
+    for release in [large.engine, klein.engine] where !engines.has(release) { try await engines.download(release) }
+    let engine = Engine()
+    for model in [small, large, small] {
+        _ = try await engine.load(model.id, library: engines.library(model.engine))
+        var text = ""
+        let request = Engine.Request(chat: "sum", system: "Answer briefly.", effort: "off", history: [],
+                                     message: Turn(user: "What is 2 + 3? Answer with the number alone."), images: engines.directory)
+        for try await event in engine.reply(to: request) { if case .text(let t) = event { text = t } }
+        print("\(model.name): \(text)")
+        #expect(text.contains("5"))
+        try await engine.unload()
+    }
+    let painter = Painter()
+    var images: [Data] = []
+    for _ in 0..<2 {
+        try await painter.load(klein.id, library: engines.library(klein.engine))
+        for try await event in painter.draw("A plain solid red circle on a white background", Drawing(width: 256, height: 256, seed: 3)) {
+            if case .image(let data) = event { images.append(data) }
+        }
+        try await painter.unload()
+    }
+    #expect(images.count == 2 && images[0] == images[1])
 }
 
 /// An image drawn by the real model, and one stopped, with the published engine.
@@ -369,6 +403,7 @@ func drawsAndStops() async throws {
     try Data("broken".utf8).write(to: broken)
     await #expect(throws: LisaError.self) { try await edit("Combine them", [file, broken], small) }
     #expect(try await draw(small).image == first.image)
+    try await painter.unload() // the next test loads in the same process
 }
 
 @Test func highlightColorsCodeAndKeepsItsText() {
@@ -469,6 +504,7 @@ func webConversation() async throws {
     let asked = fake.asked.count
     let offline = try await ask("b", [], "Say OK.", web: false)
     #expect(offline.contains("OK") && fake.asked.count == asked)
+    try await engine.unload() // the next test loads in the same process
 }
 
 /// The real model on the live web, when LISA_MODEL_TEST and LISA_WEB_TEST are set: it picks the source that fits each question.
@@ -504,5 +540,6 @@ func webSources() async throws {
         #expect(logs.contains { $0.contains(source) }, "\(question) → \(logs)")
         #expect(text.contains("Sources:"), "\(question)")
     }
+    try await engine.unload() // the next test loads in the same process
 }
 

@@ -13,11 +13,11 @@ let package = Package(
         // The engines linked into the iOS app, which may load no library of its own. The Mac app downloads them instead.
         // The same releases as EngineRelease.text and EngineRelease.image.
         .binaryTarget(name: "LisaText",
-                      url: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.10/lisa-text-v0.0.10.xcframework.zip",
-                      checksum: "4ccc3123be64f8b9fe5ca1db6af126072c6aef72eb633a297aa8aa54b43b4b1b"),
+                      url: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.11/lisa-text-v0.0.11.xcframework.zip",
+                      checksum: "6b1b9f79bc11b3374a328c4711a07f20c0f1706c9effa725656695428aa59bb0"),
         .binaryTarget(name: "LisaImage",
-                      url: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.9/lisa-image-v0.0.9.xcframework.zip",
-                      checksum: "b44b6483d9c42da59c7cebb5ca4e5f2145731e3ec49d9a9e56a81759d1ef5d27"),
+                      url: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.10/lisa-image-v0.0.10.xcframework.zip",
+                      checksum: "17ce463f1c0a87ec7a343ec3b55943c8c13d05f08a87d99f9f9e1247d36f14ad"),
         // The web tools, for the Mac and for iOS.
         .target(name: "LisaWeb"),
         // The app's windows and what they run, for the Mac and for iOS.

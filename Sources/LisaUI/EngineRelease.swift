@@ -11,14 +11,14 @@ struct EngineRelease: Codable, Equatable, Sendable {
     let size: Int64
 
     static let text = EngineRelease(
-        name: "lisa-text", version: "v0.0.10",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.10/lisa-text-v0.0.10-macos-arm64.tar.gz")!,
-        sha256: "45f91e902e0c9a9b85614e96dd8ce6301e5666f91bb6bb1db2ad87cca194e36f", size: 307_166)
+        name: "lisa-text", version: "v0.0.11",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.11/lisa-text-v0.0.11-macos-arm64.tar.gz")!,
+        sha256: "d5b24288314bf534ef1454793d0e5824572d1b5e025ef1c02da8ba4a776ccad5", size: 311_887)
 
     static let image = EngineRelease(
-        name: "lisa-image", version: "v0.0.9",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.9/lisa-image-v0.0.9-macos-arm64.tar.gz")!,
-        sha256: "c0571679668cfd28fe7d390f16945cbbb798d8287b8ee2a2d5618a0cad557f71", size: 160_395)
+        name: "lisa-image", version: "v0.0.10",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-image-v0.0.10/lisa-image-v0.0.10-macos-arm64.tar.gz")!,
+        sha256: "7fb65a626b0a67efa89fd1dcef569dba8990034a63e8287d4c6e2daface71a42", size: 163_102)
 
     var library: String { "lib\(name).dylib" }
     var header: String { name == "lisa-image" ? "lisa-image.h" : "lisa.h" }
