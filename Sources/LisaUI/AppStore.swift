@@ -357,7 +357,8 @@ import UniformTypeIdentifiers
         guard let files, let chat = current else { return }
         speech.stop()
         let request = Engine.Request(chat: chat.id, system: chat.system, effort: efforts.contains(effort) ? effort : "",
-                                     history: chat.turns.filter { $0.complete && $0.drawing == nil }, message: turn, images: files.images(chat.id), web: chat.web ?? false)
+                                     history: chat.turns.filter { $0.complete && $0.drawing == nil }, message: turn, images: files.images(chat.id), web: chat.web ?? false,
+                                     reasoningBudget: models.first { $0.id == loadedModel }?.reasoningBudget)
         func updateTurn(_ change: (inout Turn) -> Void) { update(chat.id) { change(&$0.turns[$0.turns.count - 1]) } }
         update(chat.id) { $0.turns.append(turn); $0.updated = .now }
         replyingID = chat.id

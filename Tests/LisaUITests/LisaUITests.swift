@@ -379,6 +379,12 @@ final class FakeWeb: @unchecked Sendable {
     var web: Web {
         Web { url in
             self.asked.append(url.absoluteString)
+            // An article, through the site's interface.
+            if url.host() == "en.wikipedia.org", let title = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "titles" })?.value {
+                guard let page = self.pages["https://en.wikipedia.org/wiki/\(title)"] else { throw WebError("not found") }
+                let json = try JSONEncoder().encode(["query": ["pages": [["title": title, "fullurl": page.url.absoluteString, "extract": page.text]]]])
+                return json
+            }
             if url.host() == "en.wikipedia.org" {
                 return Data(#"{"query":{"pages":[{"title":"Zorblax","index":1,"fullurl":"https://en.wikipedia.org/wiki/Zorblax","extract":"Zorblax is a fictional mineral."},{"title":"Other","index":2,"fullurl":"https://en.wikipedia.org/wiki/Other","extract":"Something else."}]}}"#.utf8)
             }
@@ -430,7 +436,7 @@ func webConversation() async throws {
     let first = try await ask("a", [], "When was Zorblax first described, and by whom? Look it up on Wikipedia.")
     #expect(first.contains("1931") && first.contains("Quill"))
     #expect(first.contains("en.wikipedia.org/wiki/Zorblax") && !first.contains("<tool_call>"))
-    #expect(fake.asked.contains("read https://en.wikipedia.org/wiki/Zorblax false"))
+    #expect(fake.asked.contains { $0.contains("titles=Zorblax") })
     // The next message continues the session, which still holds the page.
     let history = [Turn(user: "When was Zorblax first described, and by whom? Look it up on Wikipedia.", assistant: first, complete: true)]
     let next = try await ask("a", history, "In which mountains?")

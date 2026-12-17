@@ -39,7 +39,12 @@ draw, and LFM3 reads no images. It needs iOS 26 and an A17 Pro, M3 or later chip
 and Metal 4). The Simulator has no Metal 4: the app runs and downloads there, and the model's load fails with a message.
 iOS refuses the GPU to an app in the background, so a reply stops when the app leaves the foreground.
 
-`App/UITests` uses the app on a device as a person would: a question, the weather and a Wikipedia lookup with the web on.
+A phone reads a prompt at 250 to 500 tokens a second and writes about 36, so LFM3 reasons at most 64 tokens before each
+step of a reply (unbounded, a question on the news took minutes), and an opened page is cut to its start and the
+paragraphs with the question's words, about 6,000 characters. A web reply takes 15 to 30 seconds there.
+
+`App/UITests` uses the app on a device as a person would: a question, the weather, a Wikipedia lookup, and questions with the
+web on that do not say where to look (it checks that those needing facts are looked up, and the others are not).
 It needs the model on the device: `xcodebuild test` with the same arguments runs it.
 
 The Mac's DMG is still built by SwiftPM (`make app`), from the same `Sources/Lisa/LisaApp.swift`.

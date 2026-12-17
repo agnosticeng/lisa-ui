@@ -18,6 +18,8 @@ extension WebVisit {
         }
         let found = try JSONDecoder().decode(Answer.self, from: data).query?.pages.sorted { $0.index < $1.index } ?? []
         guard !found.isEmpty else { return "\(name) has nothing on this. Try other keywords, or another language." }
+        // The results' extracts may answer without a page being opened: their text needs its credit too.
+        used("\(name): \(query)", Self.service("https://\(language).\(site)/w/index.php", ["search": query]).absoluteString, note: " (CC BY-SA 4.0)")
         return "\(name):\n" + found.map { "[\(number(.init(title: $0.title, url: $0.fullurl)))] \($0.title)\n\($0.extract?.trimmed ?? "")".trimmed }.joined(separator: "\n")
     }
 
@@ -251,7 +253,12 @@ extension WebVisit {
         do { data = try await web.fetch(Self.service("https://api.frankfurter.dev/v1/latest", query)) }
         catch let error as WebError where error.errorDescription == "Not found." { throw WebError("The European Central Bank has no rate for \(from)\(to.isEmpty ? "" : " or \(to)").") }
         used("Exchange rates by Frankfurter, from the European Central Bank", "https://frankfurter.dev/")
-        return "Reference rates of the European Central Bank, published each working day around 16:00 CET, as JSON:\n" + String(decoding: data, as: UTF8.self)
+        // Written out: a small model takes {"amount": 100, "rates": {"EUR": 93.42}} for 93.42 euros a dollar.
+        struct Answer: Decodable { let amount: Double, base, date: String, rates: [String: Double] }
+        let answer = try JSONDecoder().decode(Answer.self, from: data)
+        let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...4)).grouping(.never).locale(Locale(identifier: "en_US_POSIX"))
+        return "Reference rates of the European Central Bank of \(answer.date), published each working day around 16:00 CET:\n"
+            + answer.rates.sorted { $0.key < $1.key }.map { "\(answer.amount.formatted(number)) \(answer.base) = \($0.value.formatted(number)) \($0.key)" }.joined(separator: "\n")
     }
 
     mutating func holidays(_ country: String, _ year: Int?, _ web: Web) async throws -> String {

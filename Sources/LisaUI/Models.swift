@@ -23,6 +23,8 @@ struct ModelChoice: Identifiable {
     var file: String?
     /// Whether it runs on a phone: the iOS app offers only these.
     var phone = false
+    /// The most tokens it reasons before each part of a reply (an answer, a tool call), nil for no limit.
+    var reasoningBudget: Int?
     var draws: Bool { !files.isEmpty }
     /// The engine's name for it.
     var id: String { draws ? repo : "\(repo):\(quantization)" }
@@ -47,7 +49,11 @@ struct ModelChoice: Identifiable {
         // About 1.5 GB as it runs. The memory: what iOS reports of an 8 GB iPhone.
         ModelChoice(repo: "LiquidAI/LFM3-1.7B-GGUF", quantization: "Q4_K_M", name: "LFM3 1.7B",
                     features: [], detail: "Small and quick: chat on a phone.", size: 1_099_627_808,
-                    vision: nil, memory: 6, engine: .text, file: "LFM3-1.7B-Q4_K_M.gguf", phone: true),
+                    vision: nil, memory: 6, engine: .text, file: "LFM3-1.7B-Q4_K_M.gguf", phone: true,
+                    // Unbounded, its reasoning took most of a reply's time on a phone, which writes about 36 tokens a second: a
+                    // haiku, 1,300 tokens of it; a question on the news, 4,000 and minutes. Its decisions (which tool, which
+                    // page) come early: with 64 it chose as in tests without a limit; with 32 it chose worse.
+                    reasoningBudget: 64),
         // The memory: 30 GB for the largest image, 17 more as it starts, and the chat model beside it.
         ModelChoice(repo: "Qwen/Qwen-Image-2.1-Turbo", quantization: "BF16", name: "Qwen Image 2.1 Turbo",
                     features: [], detail: "Draws images. Non-commercial use only.", size: 32_451_556_298,

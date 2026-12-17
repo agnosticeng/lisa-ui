@@ -27,6 +27,8 @@ actor Engine {
         var images = URL(filePath: "/")
         /// Whether the model may use the web for this reply.
         var web = false
+        /// The most tokens the model reasons before each part of the reply, nil for no limit.
+        var reasoningBudget: Int?
     }
     /// What the session holds. A request that continues it only adds its message.
     private struct Held: Equatable { var chat, system, effort: String; var turns: Int; var web = false }
@@ -138,7 +140,7 @@ actor Engine {
 
         // Each pass ends with the reply, or with calls whose results start the next one.
         for pass in 0... {
-            let text = try write(after: prompt, format, thinkClose, web: request.web, emit: emit)
+            let text = try write(after: prompt, format, thinkClose, web: request.web, budget: request.reasoningBudget, emit: emit)
             let calls = request.web ? format.calls(in: text) : []
             guard !calls.isEmpty else {
                 emit(.text(visit.signed(text)))
@@ -165,7 +167,7 @@ actor Engine {
     }
 
     /// Runs the prompt and what the model writes after it, up to the end of its turn. Returns that without its reasoning.
-    private func write(after prompt: [Int32], _ format: ChatFormat, _ thinkClose: String?, web: Bool, emit: (Event) -> Void) throws -> String {
+    private func write(after prompt: [Int32], _ format: ChatFormat, _ thinkClose: String?, web: Bool, budget: Int?, emit: (Event) -> Void) throws -> String {
         let clock = ContinuousClock(), start = clock.now
         // In the engine's own pieces, so that a long prompt can be stopped and shows its progress.
         for from in stride(from: 0, to: prompt.count, by: LISA_PROMPT_ROWS) {
@@ -177,6 +179,7 @@ actor Engine {
         if thinkClose != nil { emit(.status("Thinking…")) }
 
         var reply = ReplyText(thinkClose: thinkClose, toolOpen: web ? format.toolOpen : nil)
+        var reasoned = 0
         var tokens = [Int32](repeating: 0, count: LISA_STEP)
         var first: ContinuousClock.Instant?, shown = start
         var total = 0, timed = 0, ended = false
@@ -189,6 +192,15 @@ actor Engine {
                 if ended { break }
                 reply.bytes += format.bytes(of: token)
                 total += 1
+                if reply.reasoning { reasoned += 1 }
+            }
+            // The reasoning ends with its budget: the model then writes what it reasoned toward. lisa_decode has put its
+            // tokens in the session, and the next one follows what is appended.
+            if let thinkClose, let budget, reasoned >= budget, reply.reasoning {
+                let close = format.tokens(thinkClose + "\n", special: true)
+                guard api.append(session, close, Int32(close.count)) == 0 else { throw failure }
+                reply.bytes += Array((thinkClose + "\n").utf8)
+                emit(.log("Reasoning stopped after \(reasoned) tokens"))
             }
             if first == nil { first = clock.now } else { timed += Int(gained) }
             if clock.now - shown > .milliseconds(50), let text = reply.visible {
@@ -223,6 +235,8 @@ struct ReplyText {
         }
         return text.isEmpty ? nil : text
     }
+    /// Whether the model is still reasoning: its reasoning's close has not come.
+    var reasoning: Bool { !close.isEmpty && bytes.firstRange(of: close) == nil }
     /// The finished reply. One that never left its reasoning shows that.
     var final: String { Self.text(bytes[(bytes.firstRange(of: close)?.upperBound ?? 0)...]) }
 
@@ -288,7 +302,7 @@ private struct ChatFormat {
         return buffer.prefix(Int(count)).map { UInt8(bitPattern: $0) }
     }
     private func template(_ text: UnsafePointer<CChar>?) -> [Int32] { text.map { tokens(String(cString: $0), special: true) } ?? [] }
-    private func tokens(_ text: String, special: Bool = false) -> [Int32] {
+    func tokens(_ text: String, special: Bool = false) -> [Int32] {
         let length = text.utf8.count
         func fill(_ capacity: Int) -> (count: Int, tokens: [Int32]) {
             var out = [Int32](repeating: 0, count: capacity)

@@ -44,7 +44,17 @@ public struct WebVisit: Sendable {
         """
     }
 
+    /// The most characters of an opened page the model reads, nil for all of it. A phone reads a prompt at 250 to 500
+    /// tokens a second: a whole article (up to 20,000 characters, 5,000 tokens) would take most of a reply's time.
+#if os(iOS)
+    public static let pageMost: Int? = 6_000
+#else
+    public static let pageMost: Int? = nil
+#endif
+
     public init() {}
+    /// The words the reply looks for, in its message and its searches: they choose what a long page keeps.
+    private var wanted: Set<String> = []
     private(set) var links: [WebPage.Link] = []
     private var given: Set<URL> = []
     private var actions = 0
@@ -56,6 +66,7 @@ public struct WebVisit: Sendable {
     public mutating func start(_ message: String) -> String {
         actions = 0
         sources = []
+        wanted = Self.words(message)
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
         let found = detector?.matches(in: message, range: NSRange(message.startIndex..., in: message)).compactMap { $0.url.flatMap(Web.address) } ?? []
         given.formUnion(found)
@@ -100,6 +111,7 @@ public struct WebVisit: Sendable {
                 let query = String((source == "news" ? argument("query")?.trimmed ?? "" : try text("query")).prefix(200))
                 var language = argument("language")?.trimmed.lowercased().prefix(3) ?? "en"
                 if language.wholeMatch(of: #/[a-z]{2,3}/#) == nil { language = "en" }
+                wanted.formUnion(Self.words(query))
                 status(query.isEmpty ? "Reading \(Self.names[source] ?? "the web")…" : "Searching \(Self.names[source] ?? "the web") for “\(query)”…")
                 return try await search(source, query, String(language), web)
             case "web_open":
@@ -154,11 +166,70 @@ public struct WebVisit: Sendable {
         if url.host() == "www.wikidata.org", let id = url.path().wholeMatch(of: #/\/wiki\/(Q\d+)/#)?.1 {
             return try await entity(String(id), "en", web)
         }
-        let page = try await web.read(url, given.contains(url))
+        let page: WebPage
+        if let article = try await wikimediaPage(url, web) { page = article } else { page = try await web.read(url, given.contains(url)) }
         let host = page.url.host() ?? ""
         used(page.title, page.url.absoluteString, note: Self.wikimedia.contains { host.hasSuffix($0) } ? " (CC BY-SA 4.0)" : "")
         let links = page.links.compactMap { link in Web.address(link.url).map { WebPage.Link(title: link.title, url: $0) } }
-        return "\(page.title)\n\(page.url.absoluteString)\n\n\(page.text)" + (links.isEmpty ? "" : "\n\nLinks on this page:\n" + list(links))
+        let text = Self.pageMost.map { Self.focus(page.text, on: wanted, most: $0) } ?? page.text
+        return "\(page.title)\n\(page.url.absoluteString)\n\n\(text)" + (links.isEmpty ? "" : "\n\nLinks on this page:\n" + list(links))
+    }
+
+    /// An article of a Wikimedia site as plain text, through the site's interface: one small request, where WebKit would
+    /// load the whole page with its pictures and scripts (seconds on a phone). Its links are not listed. nil for another
+    /// page, or when the interface does not answer.
+    private func wikimediaPage(_ url: URL, _ web: Web) async throws -> WebPage? {
+        struct Answer: Decodable {
+            struct Page: Decodable { let title: String, fullurl: URL?, extract: String? }
+            struct Pages: Decodable { let pages: [Page] }
+            let query: Pages?
+        }
+        guard let host = url.host(), Self.wikimedia.contains(where: { host.hasSuffix(".\($0)") }), url.query() == nil,
+              let title = url.path().wholeMatch(of: #/\/wiki\/(.+)/#)?.1.removingPercentEncoding, !title.contains(":") || host.hasSuffix("wikibooks.org")
+        else { return nil }
+        let data: Data
+        do {
+            data = try await web.fetch(Self.service("https://\(host)/w/api.php", ["action": "query", "format": "json", "formatversion": "2", "prop": "extracts|info",
+                                                                                 "inprop": "url", "explaintext": "1", "redirects": "1", "titles": title]))
+        } catch is CancellationError { throw CancellationError() } catch { return nil }
+        guard let page = try? JSONDecoder().decode(Answer.self, from: data).query?.pages.first, let text = page.extract?.trimmed, !text.isEmpty else { return nil }
+        // As much as WebKit's reading takes.
+        return WebPage(title: "\(page.title) - \(host.split(separator: ".").dropFirst().first.map { $0.capitalized } ?? host)", url: page.fullurl ?? url,
+                       text: String(text.prefix(20_000)))
+    }
+
+    /// The words of a text that may tell its subject: three letters or more, in lower case.
+    static func words(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count >= 3 }.map(String.init))
+    }
+    /// At most `most` characters of a page: its start, which introduces the subject (a Wikipedia article's summary), then
+    /// the paragraphs with the most of the words looked for, in the page's order. "…" marks what is left out.
+    static func focus(_ text: String, on wanted: Set<String>, most: Int) -> String {
+        guard text.count > most else { return text }
+        let paragraphs = text.components(separatedBy: "\n\n")
+        var kept = Set<Int>(), used = 0
+        for (i, paragraph) in paragraphs.enumerated() where used + paragraph.count <= most / 3 {
+            kept.insert(i)
+            used += paragraph.count + 2
+        }
+        let ranked = paragraphs.indices.filter { !kept.contains($0) }
+            .map { (i: $0, score: words(paragraphs[$0]).intersection(wanted).count) }
+            .filter { $0.score > 0 }
+            .sorted { $0.score > $1.score }
+        for (i, _) in ranked where used + paragraphs[i].count <= most {
+            kept.insert(i)
+            used += paragraphs[i].count + 2
+        }
+        // A start longer than the budget still gives its beginning.
+        if kept.isEmpty { return String(text.prefix(most)) + "…" }
+        var out: [String] = [], last = -1
+        for i in kept.sorted() {
+            if i != last + 1 { out.append("…") }
+            out.append(paragraphs[i])
+            last = i
+        }
+        if last != paragraphs.count - 1 { out.append("…") }
+        return out.joined(separator: "\n\n")
     }
 
     /// The address of a service's interface, with its query.

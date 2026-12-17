@@ -32,7 +32,7 @@ import Testing
     #expect(Robots("").allows(URL(string: "https://a.org/x")!))
 }
 
-/// A web that answers from fixtures, by the start of the address, and remembers what it was asked.
+/// A web that answers from fixtures, by the longest start of the address, and remembers what it was asked.
 final class FakeWeb: @unchecked Sendable {
     var asked: [String] = []
     var answers: [String: String] = [:]
@@ -40,7 +40,8 @@ final class FakeWeb: @unchecked Sendable {
     var web: Web {
         Web { url in
             self.asked.append(url.absoluteString)
-            guard let answer = self.answers.first(where: { url.absoluteString.hasPrefix($0.key) })?.value else { throw WebError("offline") }
+            guard let answer = self.answers.filter({ url.absoluteString.hasPrefix($0.key) }).max(by: { $0.key.count < $1.key.count })?.value
+            else { throw WebError("offline") }
             return Data(answer.utf8)
         } read: { url, given in
             self.asked.append("read \(url.absoluteString) \(given)")
@@ -59,20 +60,22 @@ extension WebVisit {
 @Test func webVisitOpensOnlyNumberedLinks() async throws {
     let fake = FakeWeb()
     fake.answers["https://en.wikipedia.org/w/api.php"] = #"{"query":{"pages":[{"title":"Zorblax","index":1,"fullurl":"https://en.wikipedia.org/wiki/Zorblax","extract":"Zorblax is a fictional mineral."},{"title":"Other","index":2,"fullurl":"https://en.wikipedia.org/wiki/Other","extract":"Something else."}]}}"#
-    fake.pages["https://en.wikipedia.org/wiki/Zorblax"] = WebPage(title: "Zorblax - Wikipedia", url: URL(string: "https://en.wikipedia.org/wiki/Zorblax")!,
-        text: "Zorblax was first described in 1931 by Ada Quill.", links: [.init(title: "Ada Quill", url: URL(string: "https://quill.example.org/ada")!),
-                                                                           .init(title: "Router", url: URL(string: "http://192.168.0.1/")!)])
-    fake.pages["https://given.example.com/doc"] = WebPage(title: "Given", url: URL(string: "https://given.example.com/doc")!, text: "Given text.")
+    // A Wikimedia article comes from the site's interface, as plain text; other pages from WebKit, with their links.
+    fake.answers["https://en.wikipedia.org/w/api.php?action=query&explaintext=1"] = #"{"query":{"pages":[{"title":"Zorblax","fullurl":"https://en.wikipedia.org/wiki/Zorblax","extract":"Zorblax was first described in 1931 by Ada Quill."}]}}"#
+    fake.pages["https://given.example.com/doc"] = WebPage(title: "Given", url: URL(string: "https://given.example.com/doc")!, text: "Given text.",
+        links: [.init(title: "Ada Quill", url: URL(string: "https://quill.example.org/ada")!), .init(title: "Router", url: URL(string: "http://192.168.0.1/")!)])
     var visit = WebVisit()
     let intro = visit.start("Summarize https://given.example.com/doc please")
     #expect(intro.contains("[1] https://given.example.com/doc"))
     let found = try await visit.run("web_search", ["source": "wikipedia", "query": "zorblax"], on: fake.web)
     #expect(found.contains("[2] Zorblax") && found.contains("[3] Other") && !found.contains("https://"))
-    let page = try await visit.run("web_open", ["number": "2"], on: fake.web)
-    #expect(page.contains("Ada Quill") && page.contains("[4] Ada Quill") && !page.contains("192.168"))
+    let article = try await visit.run("web_open", ["number": "2"], on: fake.web)
+    #expect(article.hasPrefix("Zorblax - Wikipedia\nhttps://en.wikipedia.org/wiki/Zorblax") && article.contains("1931"))
+    #expect(!fake.asked.contains { $0.hasPrefix("read https://en.wikipedia.org") })
     #expect(try await visit.run("web_open", ["number": "9"], on: fake.web).hasPrefix("Error:"))
-    #expect(try await visit.run("web_open", ["number": "1"], on: fake.web).contains("Given text."))
-    #expect(fake.asked.contains("read https://given.example.com/doc true") && fake.asked.contains("read https://en.wikipedia.org/wiki/Zorblax false"))
+    let page = try await visit.run("web_open", ["number": "1"], on: fake.web)
+    #expect(page.contains("Given text.") && page.contains("[4] Ada Quill") && !page.contains("192.168"))
+    #expect(fake.asked.contains("read https://given.example.com/doc true"))
     #expect(try await visit.run("web_search", ["query": " "], on: fake.web).hasPrefix("Error:"))
     #expect(try await visit.run("web_search", ["source": "horoscope", "query": "leo"], on: fake.web).contains("Use one of: wikipedia, facts"))
     // Six actions, then the model must answer.
@@ -216,8 +219,19 @@ func liveWeb() async throws {
     _ = try await run("web_search", ["source": "music", "query": "Daft Punk"], expecting: "Daft Punk")
     _ = try await run("web_search", ["source": "code", "query": "requests"], expecting: "PyPI package requests")
     _ = try await run("weather", ["place": "Vitrolles"], expecting: "european_aqi")
-    _ = try await run("currency", ["from": "EUR", "to": "USD", "amount": "100"], expecting: "\"USD\"")
+    _ = try await run("currency", ["from": "EUR", "to": "USD", "amount": "100"], expecting: "100 EUR = ")
     _ = try await run("public_holidays", ["country": "FR", "year": "2027"], expecting: "2027-07-14")
     // Stack Overflow's robots.txt lets no program in; a link the user gives is the user's choice.
     await #expect(throws: WebError.self) { try await Web.live.read(URL(string: "https://stackoverflow.com/questions/70586562")!, false) }
+}
+
+@Test func longPagesKeepTheirStartAndWhatTheQuestionLooksFor() {
+    let filler = String(repeating: "Lorem ipsum dolor sit amet. ", count: 20)
+    let page = (["Lyon is a city in France."] + (1...30).map { "Part \($0). \(filler)" } + ["The population of Lyon was 522,000 in 2021."]
+        + (31...40).map { "Part \($0). \(filler)" }).joined(separator: "\n\n")
+    let short = WebVisit.focus(page, on: WebVisit.words("What is the population of Lyon?"), most: 2_000)
+    #expect(short.count <= 2_100)
+    #expect(short.hasPrefix("Lyon is a city in France."))
+    #expect(short.contains("The population of Lyon was 522,000 in 2021.") && short.contains("…"))
+    #expect(WebVisit.focus("Short page.", on: [], most: 2_000) == "Short page.")
 }
