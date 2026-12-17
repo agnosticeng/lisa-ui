@@ -1,8 +1,9 @@
 # lisa-ui
 
-A small native macOS chat app for [lisa](https://github.com/agnosticeng/lisa-c), in SwiftUI. It has the interface of the
-original Lisa app and runs the lisa engine in its own process. The app does not contain the engine: it downloads the one
-recommended for the model. No other dependency.
+A small native chat app for [lisa](https://github.com/agnosticeng/lisa-c), in SwiftUI, for the Mac, the iPhone and the
+iPad. It has the interface of the original Lisa app and runs the lisa engine in its own process. The Mac app does not
+contain the engine: it downloads the one recommended for the model. The iOS app, which may load no library it downloads,
+has lisa-text linked in. No other dependency.
 
 Needs an Apple Silicon Mac with macOS 26 and 32 GB of memory. Download
 [Lisa.dmg](https://github.com/agnosticeng/lisa-ui/releases/latest/download/Lisa.dmg), or build it with Xcode 26:
@@ -21,6 +22,27 @@ GPU kernels, which takes about a minute; macOS caches them for the next ones.
 To show it images, use the + button, drop them on the conversation or paste them. The engine reads them with
 `mmproj-BF16.gguf` (0.9 GB), which comes with the model. With a model downloaded before, the app offers that file the first
 time a message has an image, or in the Models window; text works without it.
+
+## iPhone and iPad
+
+`App/Lisa.xcodeproj` builds one app for the Mac, the iPhone and the iPad from the same sources: its target `Lisa` has the
+three platforms, and links the package's `LisaUI` library, which links `LisaText.xcframework` from lisa-c's release on
+iOS. Choose a device in Xcode and run, or:
+
+```sh
+xcodebuild -project App/Lisa.xcodeproj -scheme Lisa -destination "platform=iOS,name=My iPhone" -allowProvisioningUpdates DEVELOPMENT_TEAM=<team>
+```
+
+On iOS the app offers LFM3 1.7B (`LiquidAI/LFM3-1.7B-GGUF`, Q4_K_M, 1.1 GB), which it downloads into its own
+`Application Support/huggingface/hub` and gives the engine by path. It chats and uses the web as on the Mac; it does not
+draw, and LFM3 reads no images. It needs iOS 26 and an A17 Pro, M3 or later chip (lisa-text needs the GPU family Apple9
+and Metal 4). The Simulator has no Metal 4: the app runs and downloads there, and the model's load fails with a message.
+iOS refuses the GPU to an app in the background, so a reply stops when the app leaves the foreground.
+
+`App/UITests` uses the app on a device as a person would: a question, the weather and a Wikipedia lookup with the web on.
+It needs the model on the device: `xcodebuild test` with the same arguments runs it.
+
+The Mac's DMG is still built by SwiftPM (`make app`), from the same `Sources/Lisa/LisaApp.swift`.
 
 Conversations are JSON files in `~/Library/Application Support/LisaUI/chats`, each with a folder of the same name for its
 images.
@@ -120,7 +142,9 @@ macOS blocks the app until it is allowed in System Settings.
 
 | File | What it does |
 | --- | --- |
-| `CLisa/lisa.h`, `CLisa/lisa-image.h`, `CLisa/engine.h` | The engines' interfaces; their functions, found in the downloaded libraries |
+| `Lisa/LisaApp.swift` | The app: its window on the Mac, its scene on iOS, the menu commands |
+| `CLisa/lisa.h`, `CLisa/lisa-image.h`, `CLisa/engine.h` | The engines' interfaces; their functions, found in the downloaded libraries (in the app on iOS) |
+| `LisaUI/Linked.swift` | Links lisa-text into the iOS app |
 | `EngineRelease.swift` | The engine releases: download, checksum, files |
 | `Engine.swift` | The engine calls: load, the prompt's tokens, the decode loop, stop |
 | `Painter.swift` | The calls of the engine that draws: load, draw, progress, stop |
@@ -139,5 +163,5 @@ macOS blocks the app until it is allowed in System Settings.
 ## Limits
 
 These follow from the engine: text and still images (no video, no PDF), one chat model per process (another one needs a relaunch),
-macOS only. An image takes one token of the context per 32 x 32 pixels, at most 4,096: the engine makes larger ones smaller.
+drawing on the Mac only. An image takes one token of the context per 32 x 32 pixels, at most 4,096: the engine makes larger ones smaller.
 The original app's API server is not here; `lisa serve` is the API server.

@@ -1,8 +1,9 @@
 import CryptoKit
 import Foundation
+import Metal
 
-/// A model lisa runs, from a Hugging Face repository: GGUF files in one folder for a model to chat with, a list of files
-/// for one that draws.
+/// A model lisa runs, from a Hugging Face repository: GGUF files in one folder, or one at the root, for a model to chat
+/// with; a list of files for one that draws.
 struct ModelChoice: Identifiable {
     let repo, quantization, name: String
     let features: [String]
@@ -11,21 +12,42 @@ struct ModelChoice: Identifiable {
     let size: Int64
     /// The file the engine reads images with, at the root of the repository; nil for a model that reads text only.
     let vision: (path: String, size: Int64)?
-    /// The least memory of a Mac that runs it, in GiB.
+    /// The least memory of a device that runs it, in GiB.
     let memory: UInt64
     /// The recommended engine: the one this model was tested with. The app runs the model on it.
     let engine: EngineRelease
     /// The files a model that draws is made of; empty for one to chat with.
     var files: [String] = []
+    /// The one GGUF file of a model at the root of its repository; nil for one whose files are in a folder named by
+    /// the quantization.
+    var file: String?
+    /// Whether it runs on a phone: the iOS app offers only these.
+    var phone = false
     var draws: Bool { !files.isEmpty }
     /// The engine's name for it.
     var id: String { draws ? repo : "\(repo):\(quantization)" }
-    var fits: Bool { ProcessInfo.processInfo.physicalMemory >= memory << 30 }
+    var fits: Bool { ProcessInfo.processInfo.physicalMemory >= memory << 30 && ModelChoice.gpu }
+#if os(iOS) && !targetEnvironment(simulator)
+    /// lisa-text needs Metal 4 and an Apple9 GPU (A17 Pro, M3) on iOS. The simulator has neither: there the load fails
+    /// with a message, after a download that tests the rest.
+    private static let gpu = MTLCreateSystemDefaultDevice()?.supportsFamily(.apple9) ?? false
+#else
+    private static let gpu = true
+#endif
 
-    static let all = [
+#if os(iOS)
+    static let all = everything.filter(\.phone)
+#else
+    static let all = everything
+#endif
+    private static let everything = [
         ModelChoice(repo: "unsloth/Qwen4-35B-A3B-GGUF", quantization: "UD-Q4_K_M", name: "Qwen 4 35B-A3B",
                     features: ["MoE", "MTP"], detail: "Fast chat, reasoning, code and images.", size: 36_087_409_184,
                     vision: ("mmproj-BF16.gguf", 902_822_144), memory: 32, engine: .text),
+        // About 1.5 GB as it runs. The memory: what iOS reports of an 8 GB iPhone.
+        ModelChoice(repo: "LiquidAI/LFM3-1.7B-GGUF", quantization: "Q4_K_M", name: "LFM3 1.7B",
+                    features: [], detail: "Small and quick: chat on a phone.", size: 1_099_627_808,
+                    vision: nil, memory: 6, engine: .text, file: "LFM3-1.7B-Q4_K_M.gguf", phone: true),
         // The memory: 30 GB for the largest image, 17 more as it starts, and the chat model beside it.
         ModelChoice(repo: "Qwen/Qwen-Image-2.1-Turbo", quantization: "BF16", name: "Qwen Image 2.1 Turbo",
                     features: [], detail: "Draws images. Non-commercial use only.", size: 32_451_556_298,
@@ -39,7 +61,12 @@ struct ModelChoice: Identifiable {
 /// The Hugging Face cache, where the engine looks models up: files live in blobs/, and a snapshot of the repository
 /// links to them.
 struct ModelCache {
+#if os(iOS)
+    /// The app's own: iOS gives it no other. The engine is given the file's path there.
+    var hub = URL.applicationSupportDirectory.appending(path: "huggingface/hub")
+#else
     var hub = URL.homeDirectory.appending(path: ".cache/huggingface/hub")
+#endif
     var endpoint = URL(string: "https://huggingface.co")!
     /// Bytes per request. What a stopped download keeps is whole pieces.
     var piece: Int64 = 32 << 20
@@ -62,13 +89,24 @@ struct ModelCache {
     func hasVision(_ model: ModelChoice) -> Bool { ggufs(model, "").contains { $0.hasPrefix("mmproj") } }
     /// Whether every shard is there ("...-00001-of-00002.gguf" names how many there are).
     func has(_ model: ModelChoice) -> Bool {
-        if model.draws {
+        if model.draws || model.file != nil {
             guard let revision = revision(model) else { return false }
-            return model.files.allSatisfy { files.fileExists(atPath: root(model).appending(path: "snapshots/\(revision)/\($0)").path) }
+            return (model.file.map { [$0] } ?? model.files).allSatisfy { files.fileExists(atPath: root(model).appending(path: "snapshots/\(revision)/\($0)").path) }
         }
         let shards = ggufs(model, model.quantization)
         guard let first = shards.first else { return false }
         return shards.count == first.firstMatch(of: #/-of-(\d+)\.gguf$/#).flatMap { Int($0.1) } ?? 1
+    }
+
+    /// What the engine is given: the model's id, which it looks up in the cache, or on iOS the path of its first file.
+    func engineName(_ model: ModelChoice) -> String {
+#if os(iOS)
+        guard let revision = revision(model) else { return model.id }
+        let folder = model.file == nil ? model.quantization : "", first = model.file ?? ggufs(model, folder).sorted().first ?? ""
+        return root(model).appending(path: "snapshots/\(revision)/\(folder)").appending(path: first).path
+#else
+        model.id
+#endif
     }
 
     /// Download the model's files that are missing, continuing partial ones. `progress` gets the fraction done.
@@ -88,7 +126,9 @@ struct ModelCache {
         }
         var entries: [Entry] = if model.draws {
             try await list("", all: true).filter { model.files.contains($0.path) }
-        } else if installed != nil { [] } else {
+        } else if installed != nil { [] } else if let file = model.file {
+            try await list("").filter { $0.path == file }
+        } else {
             try await list("/\(model.quantization)").filter { $0.path.hasSuffix(".gguf") }
         }
         if model.draws, entries.count != model.files.count { throw LisaError("\(model.repo) lacks files this app expects.") }
@@ -104,6 +144,12 @@ struct ModelCache {
 
         let root = root(model), blobs = root.appending(path: "blobs")
         try files.createDirectory(at: blobs, withIntermediateDirectories: true)
+#if os(iOS)
+        // A model is downloaded again rather than restored from a backup.
+        var hub = self.hub, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try hub.setResourceValues(values)
+#endif
         func size(_ name: String) -> Int64 { (try? files.attributesOfItem(atPath: blobs.appending(path: name).path)[.size] as? Int64) ?? 0 }
         let total = shards.reduce(0) { $0 + $1.size }
         var done = shards.reduce(0) { $0 + (size($1.sha) == $1.size ? $1.size : 0) }

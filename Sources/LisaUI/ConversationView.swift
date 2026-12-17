@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 struct ConversationView: View {
@@ -16,6 +17,7 @@ struct ConversationView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(.background.opacity(0.7)).allowsHitTesting(false)
             }
         }
+#if os(macOS)
         .overlay { DropTarget(store: store, dropping: $dropping) }
         // The text field takes ⌘V for itself and knows only text.
         .onAppear {
@@ -25,6 +27,9 @@ struct ConversationView: View {
             }
         }
         .onDisappear { keys.map(NSEvent.removeMonitor); keys = nil }
+#else
+        .navigationBarTitleDisplayMode(.inline)
+#endif
         .navigationTitle("")
         .toolbar {
             ToolbarItem(placement: .principal) { modelSelector }.sharedBackgroundVisibility(.hidden)
@@ -46,6 +51,7 @@ struct ConversationView: View {
     }
 }
 
+#if os(macOS)
 /// Takes the images dropped anywhere on the conversation. SwiftUI's own drop target lies below the text field, which
 /// would write the path of a dropped file; this one is above it, and lets every click through.
 private struct DropTarget: NSViewRepresentable {
@@ -74,14 +80,20 @@ private struct DropTarget: NSViewRepresentable {
         view.show = { dropping = $0 }
     }
 }
+#endif
 
 private struct Welcome: View {
     @EnvironmentObject private var store: AppStore
     var body: some View {
         VStack(spacing: 14) {
+#if os(macOS)
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72).accessibilityHidden(true)
+#else
+            // The app's asset catalog has the icon's picture under this name: iOS gives no app its own icon.
+            Image("Lisa").resizable().frame(width: 72, height: 72).clipShape(.rounded(16)).accessibilityHidden(true)
+#endif
             Text("How can I help?").font(.system(size: 24, weight: .semibold))
-            Text(store.web && !store.drawing ? "Lisa may search the web. The model stays on this Mac." : "Everything stays on this Mac.").font(.system(size: 14)).foregroundStyle(.secondary)
+            Text(store.web && !store.drawing ? "Lisa may search the web. The model stays on \(thisDevice)." : "Everything stays on \(thisDevice).").font(.system(size: 14)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) { Composer() }
@@ -117,7 +129,7 @@ private struct Transcript: View {
             Composer()
                 .background {
                     // Text fades out before the field instead of showing through and below it.
-                    let window = Color(nsColor: .windowBackgroundColor)
+                    let window = Color.window
                     VStack(spacing: 0) {
                         LinearGradient(colors: [window.opacity(0), window], startPoint: .top, endPoint: .bottom).frame(height: 28)
                         window
@@ -143,6 +155,8 @@ private struct TurnView: View {
     let turn: Turn
     let last: Bool
     @State private var hovered = false
+    /// The image shown in Quick Look.
+    @State private var preview: URL?
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .trailing, spacing: 8) {
@@ -165,13 +179,21 @@ private struct TurnView: View {
         .font(.system(size: 14))
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
+        .quickLookPreview($preview)
+    }
+    private func open(_ file: URL) {
+#if os(macOS)
+        NSWorkspace.shared.open(file)
+#else
+        preview = file
+#endif
     }
     /// Rows of at most four, the last one against the right edge as the text is.
     private var images: some View {
         ForEach(Array(stride(from: 0, to: turn.images.count, by: 4)), id: \.self) { row in
             HStack(spacing: 8) {
                 ForEach(turn.images[row...].prefix(4), id: \.self) { name in
-                    Button { if let file = store.image(name) { NSWorkspace.shared.open(file) } } label: {
+                    Button { if let file = store.image(name) { open(file) } } label: {
                         Thumbnail(file: store.image(name), side: turn.images.count == 1 ? 200 : 126)
                     }
                     .buttonStyle(.plain).help("Open the image").accessibilityLabel("Image")
@@ -183,7 +205,7 @@ private struct TurnView: View {
     @ViewBuilder private func picture(_ drawing: Drawing) -> some View {
         let scale = 420 / CGFloat(max(drawing.width, drawing.height)), width = CGFloat(drawing.width) * scale, height = CGFloat(drawing.height) * scale
         if let file = drawing.image.flatMap(store.image) {
-            Button { NSWorkspace.shared.open(file) } label: { Thumbnail(file: file, width: width, height: height) }
+            Button { open(file) } label: { Thumbnail(file: file, width: width, height: height) }
                 .buttonStyle(.plain).help("Open the image").accessibilityLabel("Drawn image: \(turn.user)")
         } else if last, store.replyingHere {
             VStack(spacing: 10) {
@@ -193,6 +215,7 @@ private struct TurnView: View {
             .frame(width: width, height: height).panel()
         }
     }
+#if os(macOS)
     private func savePicture(_ file: URL) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
@@ -200,15 +223,21 @@ private struct TurnView: View {
         guard panel.runModal() == .OK, let place = panel.url else { return }
         do { try Data(contentsOf: file).write(to: place, options: .atomic) } catch { store.error = error.localizedDescription }
     }
+#endif
     private var footer: some View {
         HStack(spacing: 4) {
             if !turn.complete {
                 Label(turn.assistant.isEmpty && turn.drawing == nil ? "No reply" : "Stopped", systemImage: "stop.circle").font(.callout).foregroundStyle(.secondary)
                 if last, store.canRetry(turn) { Button("Try again", action: store.retry).controlSize(.small).padding(.leading, 6) }
             }
-            if !turn.assistant.isEmpty { CopyButton(text: turn.assistant, help: "Copy reply").opacity(hovered ? 1 : 0) }
+            if !turn.assistant.isEmpty { CopyButton(text: turn.assistant, help: "Copy reply").opacity(hovered || !hovers ? 1 : 0) }
             if let file = turn.drawing?.image.flatMap(store.image) {
+#if os(macOS)
                 IconButton(icon: "square.and.arrow.down", help: "Save image…") { savePicture(file) }
+#else
+                ShareLink(item: file) { Image(systemName: "square.and.arrow.up").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 26, height: 26) }
+                    .accessibilityLabel("Share image")
+#endif
                 IconButton(icon: "arrow.clockwise", help: "Draw another") { store.redraw(turn) }.disabled(!store.canRetry(turn))
                 if store.canEdit, let name = turn.drawing?.image { IconButton(icon: "wand.and.sparkles", help: "Edit this image") { store.editDrawing(name) } }
             }
@@ -256,7 +285,7 @@ private struct Composer: View {
                     if !store.drawing || store.canEdit { attachButton }
                     if store.drawing { sizeMenu } else { webButton }
                     // Writing is always possible, sending once the model is free.
-                    TextField(placeholder, text: $store.draft, axis: .vertical)
+                    TextField(placeholder, text: $store.draft, axis: .vertical).accessibilityIdentifier("message")
                         .focused($focused).textFieldStyle(.plain).font(.system(size: 14)).lineSpacing(2).lineLimit(1...10)
                         .onSubmit(store.send)
                         .padding(.vertical, 6).frame(minHeight: 30)
@@ -280,7 +309,9 @@ private struct Composer: View {
         .frame(maxWidth: columnWidth)
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 16)
         .frame(maxWidth: .infinity)
+#if os(macOS)
         .onChange(of: [store.activeID, store.ready.description], initial: true) { focused = true }
+#endif
     }
 
     private func activity(_ text: String, @ViewBuilder progress: () -> some View) -> some View {
@@ -358,8 +389,8 @@ private struct Composer: View {
     }
     private var stopButton: some View {
         Button(action: store.stop) {
-            RoundedRectangle.rounded(2.5).fill(Color(nsColor: .windowBackgroundColor)).frame(width: 10, height: 10)
-                .frame(width: 30, height: 30).background(Color(nsColor: .labelColor), in: Circle()).contentShape(Circle())
+            RoundedRectangle.rounded(2.5).fill(Color.window).frame(width: 10, height: 10)
+                .frame(width: 30, height: 30).background(Color.label, in: Circle()).contentShape(Circle())
         }
         .keyboardShortcut(.cancelAction).help("Stop (esc)").accessibilityLabel("Stop")
     }

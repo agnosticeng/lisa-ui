@@ -74,10 +74,17 @@ enum Highlight {
         .keyword: pair(0xA3248F, 0xFF7AB2), .type: pair(0x0B6E79, 0x7FD6E0), .call: pair(0x5B3CC4, 0xB9A3FF),
     ]
     private static func pair(_ light: Int, _ dark: Int) -> Color {
+#if os(macOS)
         Color(nsColor: NSColor(name: nil) { look in
             let hex = look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
         })
+#else
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+#endif
     }
     static func color(of token: Token) -> Color { colors[token]! }
 }

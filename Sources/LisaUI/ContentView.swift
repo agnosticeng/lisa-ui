@@ -1,10 +1,13 @@
 import SwiftUI
 
-struct ContentView: View {
+public struct ContentView: View {
     @EnvironmentObject private var store: AppStore
-    var body: some View {
-        NavigationSplitView {
-            Sidebar().navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+    /// On an iPhone, which shows one column: the chat, until the back button shows the list.
+    @State private var column = NavigationSplitViewColumn.detail
+    public init() {}
+    public var body: some View {
+        NavigationSplitView(preferredCompactColumn: $column) {
+            Sidebar { column = .detail }.navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
         } detail: {
             ConversationView()
         }
@@ -23,13 +26,15 @@ extension Binding {
 
 private struct Sidebar: View {
     @EnvironmentObject private var store: AppStore
+    /// Shows the chat chosen.
+    let show: () -> Void
     @State private var deletion: Conversation?
     @State private var search = ""
     @FocusState private var searchFocused: Bool
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 1) {
-                item("New chat", icon: "square.and.pencil", action: store.newChat).disabled(!store.ready)
+                item("New chat", icon: "square.and.pencil") { store.newChat(); show() }.disabled(!store.ready)
                 item("Models", icon: "square.stack.3d.up") { store.panel = .models }
                 item("Settings", icon: "slider.horizontal.3") { store.panel = .settings }
                 item("Activity", icon: "waveform.path.ecg") { store.panel = .activity }
@@ -42,7 +47,7 @@ private struct Sidebar: View {
                     ForEach(groups, id: \.title) { group in
                         Text(group.title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
-                        ForEach(group.chats) { chat in ChatRow(chat: chat) { deletion = chat } }
+                        ForEach(group.chats) { chat in ChatRow(chat: chat, open: show) { deletion = chat } }
                     }
                 }
                 .padding(.horizontal, 10).padding(.bottom, 12)
@@ -53,7 +58,7 @@ private struct Sidebar: View {
         }
         .confirmationDialog("Delete this chat?", isPresented: $deletion.isSet(), titleVisibility: .visible, presenting: deletion) { chat in
             Button("Delete", role: .destructive) { store.deleteChat(chat.id) }
-        } message: { Text("“\($0.title)” will be deleted from this Mac. This cannot be undone.") }
+        } message: { Text("“\($0.title)” will be deleted from \(thisDevice). This cannot be undone.") }
     }
 
     private var searchField: some View {
@@ -65,7 +70,9 @@ private struct Sidebar: View {
             }
         }
         .padding(.horizontal, 10).frame(height: 30).background(.primary.opacity(0.06), in: .rounded(8))
+#if os(macOS)
         .onExitCommand { store.showSearch = false }
+#endif
         .onAppear { searchFocused = true }
         .onDisappear { search = "" }
     }
@@ -100,11 +107,12 @@ private extension View {
 private struct ChatRow: View {
     @EnvironmentObject private var store: AppStore
     let chat: Conversation
+    let open: () -> Void
     let delete: () -> Void
     @State private var hovered = false
     var body: some View {
         let replying = store.replyingID == chat.id
-        Button { store.selectChat(chat.id) } label: { Text(chat.title).padding(.trailing, hovered || replying ? 22 : 0).sidebarRow() }
+        Button { store.selectChat(chat.id); open() } label: { Text(chat.title).padding(.trailing, hovered || replying ? 22 : 0).sidebarRow() }
             .buttonStyle(HoverStyle(selected: store.activeID == chat.id))
             .overlay(alignment: .trailing) {
                 Group {

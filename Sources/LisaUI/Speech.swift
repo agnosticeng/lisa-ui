@@ -2,7 +2,7 @@ import AVFoundation
 import Speech
 import SwiftUI
 
-/// Dictation, on this Mac only, and spoken replies.
+/// Dictation, on the device only, and spoken replies.
 @MainActor final class SpeechController: ObservableObject {
     @Published private(set) var recording = false
     private let audio = AVAudioEngine()
@@ -18,6 +18,11 @@ import SwiftUI
             guard await AVAudioApplication.requestRecordPermission() else { throw LisaError("Enable Microphone access for Lisa in system settings.") }
             guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition
             else { throw LisaError("On-device speech recognition is unavailable for the current language.") }
+#if os(iOS)
+            // iOS gives the microphone to an app whose session asks for it.
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
+            try AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
+#endif
             let input = audio.inputNode, format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else { throw LisaError("No microphone was found.") }
 

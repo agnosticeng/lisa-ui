@@ -1,8 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-@MainActor final class AppStore: ObservableObject {
-    enum Panel: Identifiable { case models, settings, activity; var id: Self { self } }
+@MainActor public final class AppStore: ObservableObject {
+    public enum Panel: Identifiable { case models, settings, activity; public var id: Self { self } }
     static let defaultSystem = "You are Lisa, a helpful and knowledgeable AI assistant. Answer clearly and concisely."
 
     let speech = SpeechController()
@@ -12,8 +12,10 @@ import UniformTypeIdentifiers
     private let painter = Painter()
     private let cache = ModelCache()
 
-    @Published var panel: Panel?
-    @Published var showSearch = false
+    public init() {}
+
+    @Published public var panel: Panel?
+    @Published public var showSearch = false
     @Published var error: String?
     @Published private(set) var logs: [String] = []
 
@@ -60,7 +62,7 @@ import UniformTypeIdentifiers
     @AppStorage("lisa.effort") var effort = ""
     @AppStorage("lisa.speakReplies") var speakReplies = false
 
-    var ready: Bool { files != nil }
+    public var ready: Bool { files != nil }
     var busy: Bool { loadingModel != nil || replyingID != nil }
     var canAsk: Bool { ready && !busy && loadedModel != nil }
     var canSend: Bool { drawing ? canDraw && !draft.trimmed.isEmpty && (draftImages.isEmpty || canEdit && draftImages.count <= Painter.most) : canAsk && !(draft.trimmed.isEmpty && draftImages.isEmpty) && blind == nil }
@@ -127,7 +129,13 @@ import UniformTypeIdentifiers
             save()
         }
     }
-    func save() { pendingSave?.cancel(); save(activeID) }
+    public func save() { pendingSave?.cancel(); save(activeID) }
+    /// iOS refuses the GPU to an app in the background, and fails every later call once one is refused: the reply stops
+    /// before the app leaves the foreground.
+    public func pause() {
+        stop()
+        leave()
+    }
     private func save(_ id: String?) {
         guard let files, let chat = chats.first(where: { $0.id == id }) else { return }
         // An empty chat needs no file, unless it had one.
@@ -135,7 +143,7 @@ import UniformTypeIdentifiers
     }
     private func leave() { speech.stop(); save() }
 
-    func newChat() {
+    public func newChat() {
         guard ready else { return }
         leave()
         if let current, !current.hasContent { return }
@@ -173,6 +181,7 @@ import UniformTypeIdentifiers
             attach(try Data(contentsOf: file))
         } catch { fail("Attaching the image", error) }
     }
+#if os(macOS)
     private func imageFiles(_ clipboard: NSPasteboard) -> [URL] {
         clipboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier]]) as? [URL] ?? []
     }
@@ -192,6 +201,7 @@ import UniformTypeIdentifiers
         attach(image)
         return true
     }
+#endif
     func removeImage(_ name: String) {
         guard let files, let activeID else { return }
         edit { $0.draftImages?.removeAll { $0 == name } }
@@ -217,9 +227,11 @@ import UniformTypeIdentifiers
         latestEngines[model.engine.name].flatMap { $0.isNewer(than: engine(for: model)) ? $0 : nil }
     }
     func checkEngines() async {
+#if os(macOS) // the iOS app has its engine in it
         for release in models.map(\.engine) where engines.local[release.name] == nil && latestEngines[release.name] == nil {
             do { latestEngines[release.name] = try await release.latest() } catch { log("Looking for a newer engine failed: \(error.localizedDescription)") }
         }
+#endif
     }
     func updateEngine(of model: ModelChoice) async {
         guard let update = engineUpdate(for: model), !updatingEngine, loadingModel == nil else { return }
@@ -250,7 +262,7 @@ import UniformTypeIdentifiers
         log("Loading \(model.id) with \(release.label)")
         let start = ContinuousClock.now
         do {
-            efforts = try await trying(release, for: model) { try await engine.load(model.id, library: $0) }
+            efforts = try await trying(release, for: model) { try await engine.load(cache.engineName(model), library: $0) }
             loadedModel = model.id
             lastEngine = release.id
             log("Model ready in \((ContinuousClock.now - start).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))")

@@ -1,5 +1,8 @@
 // The functions the app calls, found at run time in the engines' libraries. Their types come from lisa.h and lisa-image.h.
+// On iOS, which loads no downloaded library, lisa-text is linked into the app (LisaText.xcframework) and lisa-image is not
+// there.
 #pragma once
+#include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <string.h>
 #include "lisa.h"
@@ -32,6 +35,13 @@ static inline const char *lisa_argument(const lisa_call *call, const char *name)
 
 // Fills api from the library at path, which stays loaded. Returns NULL, or what went wrong.
 static inline const char *lisa_open(const char *path, lisa_api *api) {
+#if TARGET_OS_IPHONE
+    (void)path;
+#define X(name) api->name = lisa_##name;
+    LISA_API(X)
+#undef X
+    return NULL;
+#endif
     void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) return dlerror();
 #define X(name) LISA_FIND(name, "lisa_" #name)
@@ -42,6 +52,10 @@ static inline const char *lisa_open(const char *path, lisa_api *api) {
 
 // The same for the library that draws.
 static inline const char *lisa_draw_open(const char *path, lisa_draw_api *api) {
+#if TARGET_OS_IPHONE
+    (void)path; (void)api;
+    return "Drawing needs a Mac.";
+#endif
     void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) return dlerror();
     LISA_FIND(load, "lisa_draw_load")

@@ -4,6 +4,41 @@ import SwiftUI
 /// The width of the conversation and of the field below it.
 let columnWidth: CGFloat = 740
 
+extension Color {
+    /// Behind the conversation.
+    static var window: Color {
+#if os(macOS)
+        Color(nsColor: .windowBackgroundColor)
+#else
+        Color(uiColor: .systemBackground)
+#endif
+    }
+    /// The color of text, as a fill.
+    static var label: Color {
+#if os(macOS)
+        Color(nsColor: .labelColor)
+#else
+        Color(uiColor: .label)
+#endif
+    }
+}
+
+/// Where the model runs, for the sentences that say what stays there.
+@MainActor var thisDevice: String {
+#if os(macOS)
+    "this Mac"
+#else
+    "this \(UIDevice.current.model)"
+#endif
+}
+
+/// Whether a pointer may hover, so that what shows on hover can wait for it. Touch has no hover.
+#if os(macOS)
+let hovers = true
+#else
+let hovers = false
+#endif
+
 extension Shape where Self == RoundedRectangle {
     static func rounded(_ radius: CGFloat) -> Self { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 }
@@ -48,8 +83,12 @@ struct CopyButton: View {
     @State private var copied = false
     var body: some View {
         IconButton(icon: copied ? "checkmark" : "square.on.square", help: copied ? "Copied" : help) {
+#if os(macOS)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
+#else
+            UIPasteboard.general.string = text
+#endif
             copied = true
         }
         .task(id: copied) {

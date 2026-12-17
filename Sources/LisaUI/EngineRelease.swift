@@ -83,9 +83,17 @@ struct EngineFiles {
     var local = ["lisa-text": "LISA_ENGINE", "lisa-image": "LISA_IMAGE_ENGINE"]
         .compactMapValues { ProcessInfo.processInfo.environment[$0].map { URL(filePath: $0) } }
 
-    func library(_ release: EngineRelease) -> URL { 
+    func library(_ release: EngineRelease) -> URL {
         local[release.name] ?? directory.appending(path: "\(release.id)/\(release.library)")
     }
+#if os(iOS)
+    /// iOS loads no library the app downloads: lisa-text is in the app, linked from LisaText.xcframework, and lisa-image
+    /// is not there.
+    func has(_ release: EngineRelease) -> Bool { release == .text }
+    func download(_ release: EngineRelease, fitting old: EngineRelease? = nil) async throws {
+        throw LisaError("\(release.name) is not in the iOS app.")
+    }
+#else
     func has(_ release: EngineRelease) -> Bool { FileManager.default.fileExists(atPath: library(release).path) }
     func download(_ release: EngineRelease, fitting old: EngineRelease? = nil) async throws {
         try await install(release, archive: fetch(release.url), fitting: old)
@@ -118,4 +126,5 @@ struct EngineFiles {
         try? files.removeItem(at: folder)
         try files.moveItem(at: partial, to: folder)
     }
+#endif
 }

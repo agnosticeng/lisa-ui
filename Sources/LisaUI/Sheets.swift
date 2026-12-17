@@ -16,12 +16,22 @@ struct PanelView: View {
             .padding(.horizontal, 20).padding(.vertical, 14)
             Divider()
             switch panel {
+#if os(macOS)
             case .models: ModelsView()
             case .settings: SettingsView()
+#else
+            case .models: ScrollView { ModelsView() }
+            case .settings: ScrollView { SettingsView() }
+#endif
             case .activity: activity
             }
         }
+#if os(macOS)
         .frame(width: panel == .settings ? 520 : 760).frame(minHeight: 420, maxHeight: panel == .activity ? 420 : nil, alignment: .top)
+#else
+        // A sheet on iOS fills the screen's width: the content scrolls in it instead.
+        .frame(maxHeight: .infinity, alignment: .top)
+#endif
     }
     private var title: String { switch panel { case .models: "Models"; case .settings: "Settings"; case .activity: "Activity" } }
     private var log: String { store.logs.joined(separator: "\n") }
@@ -53,12 +63,21 @@ private struct ModelsView: View {
         .onAppear(perform: store.refreshModels)
         .task { await store.checkEngines() }
     }
+    /// The Mac's sheet has a column for the engine and one for the size. The iOS app has its engine in it, and a phone's
+    /// sheet is narrow: the size goes below the name there.
+#if os(macOS)
+    private static let wide = true
+#else
+    private static let wide = false
+#endif
     private func lacksVision(_ model: ModelChoice) -> Bool { model.vision != nil && store.local.contains(model.id) && !store.seeing.contains(model.id) }
     private func columns(_ name: some View, _ engine: some View, _ size: some View, _ action: some View) -> some View {
         HStack(spacing: 12) {
             name.frame(maxWidth: .infinity, alignment: .leading)
-            engine.frame(width: 136, alignment: .leading)
-            size.frame(width: 72, alignment: .trailing)
+            if Self.wide {
+                engine.frame(width: 136, alignment: .leading)
+                size.frame(width: 72, alignment: .trailing)
+            }
             // Gone when no model has anything to do.
             if store.models.contains(where: { !store.isUsed($0) || lacksVision($0) }) {
                 // Keeps its width in a row with nothing to do.
@@ -81,10 +100,19 @@ private struct ModelsView: View {
                     ForEach(model.features, id: \.self) { ModelTag(text: $0, outlined: true) }
                 }
                 if store.downloading == model.id { ProgressView(value: store.downloadProgress) }
-                else { Text(model.fits ? model.detail : "Needs a Mac with at least \(model.memory) GB of memory.").foregroundStyle(.secondary) }
+                else {
+                    Text(model.fits ? model.detail : "Needs \(Self.device) with at least \(model.memory) GB of memory.").foregroundStyle(.secondary)
+                        .lineLimit(Self.wide ? 1 : 2)
+                    if !Self.wide { Text(model.size.formatted(.byteCount(style: .file))).monospacedDigit().foregroundStyle(.secondary) }
+                }
             }
         }
     }
+#if os(macOS)
+    private static let device = "a Mac"
+#else
+    private static let device = "an A17 Pro, M3 or later chip"
+#endif
     private func engine(_ model: ModelChoice) -> some View {
         let engine = store.engine(for: model)
         return VStack(alignment: .leading, spacing: 3) {
@@ -99,7 +127,10 @@ private struct ModelsView: View {
             if store.updatingEngine { Text("Updating…").foregroundStyle(.secondary) }
             else if let update = store.engineUpdate(for: model) {
                 Button("Update to \(update.version)") { Task { await store.updateEngine(of: model) } }
-                    .buttonStyle(.link).disabled(store.loadingModel != nil)
+#if os(macOS)
+                    .buttonStyle(.link)
+#endif
+                    .disabled(store.loadingModel != nil)
             } else if let running = store.runningEngines[model.id], running != engine {
                 // The engine that runs stays until the app quits.
                 Text("Reopen Lisa to use it").foregroundStyle(.secondary)
