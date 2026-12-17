@@ -11,9 +11,9 @@ struct EngineRelease: Codable, Equatable, Sendable {
     let size: Int64
 
     static let text = EngineRelease(
-        name: "lisa-text", version: "v0.0.8",
-        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.8/lisa-text-v0.0.8-macos-arm64.tar.gz")!,
-        sha256: "59cbef18d6e21c540aebb7d329f73b42177365f7daf583655de8cb4ab6c3b8e2", size: 303_436)
+        name: "lisa-text", version: "v0.0.9",
+        url: URL(string: "https://github.com/agnosticeng/lisa-c/releases/download/lisa-text-v0.0.9/lisa-text-v0.0.9-macos-arm64.tar.gz")!,
+        sha256: "1695f98ed16c13fc135667906c7ca7cec78a852897beabb31a77243a93ce8b38", size: 307_072)
 
     static let image = EngineRelease(
         name: "lisa-image", version: "v0.0.8",
