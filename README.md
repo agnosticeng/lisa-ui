@@ -4,10 +4,12 @@ A small native macOS chat app for [lisa](https://github.com/agnosticeng/lisa-c),
 original Lisa app and runs the lisa engine in its own process. The app does not contain the engine: it downloads the one
 recommended for the model. No other dependency.
 
-Needs an Apple Silicon Mac with macOS 26, Xcode 26 and 32 GB of memory.
+Needs an Apple Silicon Mac with macOS 26 and 32 GB of memory. Download
+[Lisa.dmg](https://github.com/agnosticeng/lisa-ui/releases/latest/download/Lisa.dmg), or build it with Xcode 26:
 
 ```sh
 make run         # build build/Lisa.app and open it
+make dmg         # build build/Lisa.dmg
 make test        # tests without a model
 make test-model  # also a conversation and drawings with the real models
 ```
@@ -58,6 +60,18 @@ The Models window also looks for a newer release of each engine on GitHub and of
 checksum is the one GitHub gives and its header only adds to the one the app was built for; otherwise the update needs a new
 version of the app. It runs from the next launch, or at once if no model is loaded. If it fails to load, the next launch goes
 back to the engine the app names.
+
+## Releases
+
+Pushing a version tag releases the app: `.github/workflows/release.yml` runs the tests, builds `Lisa.dmg` with the tag's
+version, and creates the GitHub release.
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The secrets that sign and notarize the app are listed at the top of that file. Without them the DMG is still released, but
+macOS blocks the app until it is allowed in System Settings.
 
 ## Sources
 

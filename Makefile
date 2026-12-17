@@ -1,6 +1,11 @@
 # make: build/Lisa.app. make run: build and open it. make test: the tests without a model.
 # make test-model: also a conversation and drawings with the real models (they must be in the Hugging Face cache).
+# make dmg: build/Lisa.dmg, the app beside a link to Applications.
+# VERSION=1.2.3 sets the app's version. SIGN="Developer ID Application: ..." signs for distribution, with the hardened
+# runtime that notarization needs; without it the signature is ad hoc, for this Mac.
 APP = build/Lisa.app
+DMG = build/Lisa.dmg
+SIGN = -
 
 app:
 	swift build -c release
@@ -10,7 +15,20 @@ app:
 	strip -rSTx $(APP)/Contents/MacOS/Lisa # the copy in .build keeps its symbols, to read crash reports
 	cp App/Info.plist $(APP)/Contents/
 	cp App/Lisa.icns $(APP)/Contents/Resources/
-	codesign --force --sign - $(APP)
+	$(if $(VERSION),plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(APP)/Contents/Info.plist)
+	$(if $(VERSION),plutil -replace CFBundleVersion -string "$(VERSION)" $(APP)/Contents/Info.plist)
+	codesign --force --sign "$(SIGN)" $(if $(filter-out -,$(SIGN)),--options runtime --timestamp --entitlements App/Lisa.entitlements) $(APP)
+
+# App/dmg.DS_Store is the window's layout, as Finder saved it: its size and where the two icons are.
+dmg: app
+	rm -rf build/dmg $(DMG)
+	mkdir -p build/dmg
+	cp -R $(APP) build/dmg/
+	ln -s /Applications build/dmg/Applications
+	cp App/dmg.DS_Store build/dmg/.DS_Store
+	hdiutil create -volname Lisa -srcfolder build/dmg -fs HFS+ -format UDZO -ov $(DMG)
+	rm -rf build/dmg
+	$(if $(filter-out -,$(SIGN)),codesign --sign "$(SIGN)" --timestamp $(DMG))
 
 run: app
 	open $(APP)
@@ -20,4 +38,4 @@ test-model:
 	LISA_MODEL_TEST=1 swift test --no-parallel
 clean:
 	rm -rf build .build
-.PHONY: app run test test-model clean
+.PHONY: app dmg run test test-model clean

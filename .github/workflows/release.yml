@@ -1,0 +1,92 @@
+# Releases the app: pushing a tag such as v0.1.0 tests and builds that version, then creates its GitHub release with
+# Lisa.dmg. The name has no version, so .../releases/latest/download/Lisa.dmg is always the last one.
+# Run by hand on a branch, it only builds: the DMG is an artifact of the run. By hand on a tag, it also releases.
+#
+# With these repository secrets the app is signed and notarized, and opens like any other downloaded app. Without the first
+# one it is signed ad hoc, and macOS blocks it until the user allows it in System Settings; the release's notes say so.
+#   MACOS_CERTIFICATE            the "Developer ID Application" certificate and its key: base64 -i certificate.p12
+#   MACOS_CERTIFICATE_PASSWORD   the password of that .p12
+#   NOTARY_KEY                   an App Store Connect API key for notarization: the text of the .p8
+#   NOTARY_KEY_ID, NOTARY_ISSUER_ID
+name: release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    if: github.repository == 'agnosticeng/lisa-ui'
+    runs-on: macos-26 # Apple Silicon, with Xcode 26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::$GITHUB_REF_NAME is not a version like v0.1.0"; exit 1; }
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+      - name: Test
+        run: make test
+      - name: Certificate
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "::warning::No MACOS_CERTIFICATE secret: the app is signed ad hoc and not notarized, so macOS will block it at first."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db" password="$(uuidgen)"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)"
+          [ -n "$identity" ] || { echo "::error::MACOS_CERTIFICATE holds no valid Developer ID Application certificate"; exit 1; }
+          echo "SIGN=$identity" >> "$GITHUB_ENV"
+      - name: Build
+        run: make dmg VERSION="$VERSION" SIGN="${SIGN:--}"
+      - name: Notarize
+        if: env.SIGN != ''
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          key="$RUNNER_TEMP/notary.p8"
+          printf '%s\n' "$NOTARY_KEY" > "$key"
+          auth=(--key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+          xcrun notarytool submit build/Lisa.dmg "${auth[@]}" --wait --timeout 30m --output-format json | tee notary.json
+          if [ "$(plutil -extract status raw notary.json)" != Accepted ]; then
+            xcrun notarytool log "$(plutil -extract id raw notary.json)" "${auth[@]}"
+            exit 1
+          fi
+          xcrun stapler staple build/Lisa.dmg
+          spctl --assess --type open --context context:primary-signature --verbose build/Lisa.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lisa.dmg
+          path: build/Lisa.dmg
+          if-no-files-found: error
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Needs an Apple Silicon Mac with macOS 26 and 32 GB of memory. Open Lisa.dmg and drag Lisa to Applications."
+          if [ -z "$SIGN" ]; then
+            notes+=" This build is not notarized: macOS blocks it the first time; allow it in System Settings > Privacy & Security > Open Anyway."
+          fi
+          gh release create "$GITHUB_REF_NAME" build/Lisa.dmg --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Lisa $VERSION" --notes "$notes" --generate-notes
