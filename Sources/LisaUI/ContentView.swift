@@ -4,18 +4,129 @@ public struct ContentView: View {
     @EnvironmentObject private var store: AppStore
     /// On an iPhone, which shows one column: the chat, until the back button shows the list.
     @State private var column = NavigationSplitViewColumn.detail
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+#endif
     public init() {}
     public var body: some View {
+        navigation
+        .task { await store.start() }
+        .sheet(item: $store.panel) { PanelView(panel: $0).environmentObject(store) }
+        .alert("Something went wrong", isPresented: $store.error.isSet()) {} message: { Text(store.error ?? "") }
+    }
+
+    @ViewBuilder private var navigation: some View {
+#if os(iOS)
+        // An iPhone slides the chat aside to show the list, instead of swapping one for the other.
+        if sizeClass == .compact { Drawer() } else { split }
+#else
+        split
+#endif
+    }
+
+    private var split: some View {
         NavigationSplitView(preferredCompactColumn: $column) {
             Sidebar { column = .detail }.navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
         } detail: {
             ConversationView()
         }
-        .task { await store.start() }
-        .sheet(item: $store.panel) { PanelView(panel: $0).environmentObject(store) }
-        .alert("Something went wrong", isPresented: $store.error.isSet()) {} message: { Text(store.error ?? "") }
     }
 }
+
+#if os(iOS)
+/// The chats below, the conversation above: opening the list moves the conversation aside, still in view.
+private struct Drawer: View {
+    @EnvironmentObject private var store: AppStore
+    @State private var open = false
+    /// How far the finger has moved the conversation, while it does.
+    @GestureState private var drag: CGFloat = 0
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(340, geometry.size.width * 0.78)
+            let shift = min(max((open ? width : 0) + drag, 0), width), shown = shift / width
+            ZStack(alignment: .leading) {
+                Color.window.ignoresSafeArea()
+                Sidebar { close() }
+                    .frame(width: width)
+                    .opacity(0.4 + 0.6 * shown)
+                    .accessibilityHidden(!open)
+                NavigationStack {
+                    ConversationView()
+                        .toolbar(.hidden, for: .navigationBar)
+                        .safeAreaInset(edge: .top, spacing: 0) { header }
+                }
+                .background {
+                    // Set aside, the conversation lifts off the list: in the dark, by a lighter surface rather than a shadow.
+                    Color.window.overlay(Color(uiColor: .secondarySystemBackground).opacity(shown)).ignoresSafeArea()
+                }
+                .overlay {
+                    if open || drag != 0 {
+                        Color.black.opacity(0.08 * shown).ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: close)
+                            .accessibilityAddTraits(.isButton).accessibilityLabel("Close chats")
+                    }
+                }
+                .mask { RoundedRectangle.rounded(32 * shown).ignoresSafeArea() }
+                .overlay { RoundedRectangle.rounded(32 * shown).strokeBorder(.primary.opacity(0.08 * shown)).ignoresSafeArea().allowsHitTesting(false) }
+                .shadow(color: .black.opacity(0.12 * shown), radius: 12, x: -4)
+                .offset(x: shift)
+                .simultaneousGesture(swipe(width))
+            }
+            .mask { Rectangle().ignoresSafeArea() }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button { set(true) } label: {
+                Image(systemName: "sidebar.left").font(.title3).frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: Circle())
+            }
+            .accessibilityLabel("Open chats")
+            Spacer(minLength: 0)
+            Button { store.panel = .models } label: {
+                HStack(spacing: 6) {
+                    if store.loadingModel != nil { ProgressView().controlSize(.small) }
+                    else if store.downloading != nil { ProgressView(value: store.downloadProgress).frame(width: 24) }
+                    Text(store.modelName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16).frame(height: 44)
+                .glassEffect(.regular.interactive(), in: Capsule())
+            }
+            .accessibilityLabel("Choose model")
+            Spacer(minLength: 0)
+            Button(action: store.newChat) {
+                Image(systemName: "square.and.pencil").font(.title3).frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: Circle())
+            }
+            .accessibilityLabel("New chat").disabled(!store.ready)
+        }
+        .buttonStyle(.plain).foregroundStyle(.primary)
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
+    }
+
+    /// Follows a sideways swipe, and settles where it was heading.
+    private func swipe(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .updating($drag) { value, drag, _ in
+                if abs(value.translation.width) > abs(value.translation.height) * 1.5 { drag = value.translation.width }
+            }
+            .onEnded { value in
+                guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
+                let end = value.predictedEndTranslation.width
+                if !open, end > width / 2 { set(true) } else if open, end < -width / 2 { set(false) }
+            }
+    }
+
+    private func set(_ shown: Bool) {
+        if shown { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        withAnimation(.smooth(duration: 0.3)) { open = shown }
+    }
+    private func close() { set(false) }
+}
+#endif
 
 extension Binding {
     /// Whether there is a value; setting false removes it.
@@ -35,9 +146,9 @@ private struct Sidebar: View {
         VStack(spacing: 0) {
             VStack(spacing: 1) {
                 item("New chat", icon: "square.and.pencil") { store.newChat(); show() }.disabled(!store.ready)
-                item("Models", icon: "square.stack.3d.up") { store.panel = .models }
-                item("Settings", icon: "slider.horizontal.3") { store.panel = .settings }
-                item("Activity", icon: "waveform.path.ecg") { store.panel = .activity }
+                item("Models", icon: "square.stack.3d.up") { show(); store.panel = .models }
+                item("Settings", icon: "slider.horizontal.3") { show(); store.panel = .settings }
+                item("Activity", icon: "waveform.path.ecg") { show(); store.panel = .activity }
                 item("Search", icon: "magnifyingglass") { store.showSearch.toggle() }
                 if store.showSearch { searchField.padding(.top, 6) }
             }
@@ -45,7 +156,7 @@ private struct Sidebar: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(groups, id: \.title) { group in
-                        Text(group.title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        Text(group.title).font(.system(size: touch ? 13 : 11, weight: .medium)).foregroundStyle(.secondary)
                             .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
                         ForEach(group.chats) { chat in ChatRow(chat: chat, open: show) { deletion = chat } }
                     }
@@ -63,13 +174,13 @@ private struct Sidebar: View {
 
     private var searchField: some View {
         HStack(spacing: 6) {
-            TextField("Search chats", text: $search).textFieldStyle(.plain).focused($searchFocused).font(.system(size: 13))
+            TextField("Search chats", text: $search).textFieldStyle(.plain).focused($searchFocused).font(.system(size: touch ? 16 : 13))
             if !search.isEmpty {
                 Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 10).frame(height: 30).background(.primary.opacity(0.06), in: .rounded(8))
+        .padding(.horizontal, 10).frame(height: touch ? 38 : 30).background(.primary.opacity(0.06), in: .rounded(touch ? 10 : 8))
 #if os(macOS)
         .onExitCommand { store.showSearch = false }
 #endif
@@ -79,8 +190,8 @@ private struct Sidebar: View {
 
     private func item(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).frame(width: 18).foregroundStyle(.secondary)
+            HStack(spacing: touch ? 14 : 10) {
+                Image(systemName: icon).frame(width: touch ? 24 : 18).foregroundStyle(.secondary)
                 Text(title)
             }
             .sidebarRow()
@@ -98,9 +209,17 @@ private struct Sidebar: View {
     }
 }
 
+/// Rows sized for a finger rather than a pointer.
+#if os(iOS)
+private let touch = true
+#else
+private let touch = false
+#endif
+
 private extension View {
     func sidebarRow() -> some View {
-        font(.system(size: 13)).lineLimit(1).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        font(.system(size: touch ? 17 : 13)).lineLimit(1).padding(.horizontal, touch ? 12 : 10)
+            .frame(maxWidth: .infinity, minHeight: touch ? 44 : 30, alignment: .leading)
     }
 }
 
